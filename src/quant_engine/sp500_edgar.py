@@ -9,6 +9,7 @@ Resumable: skips tickers whose latest filing is recent, and re-fetches the ones 
 from __future__ import annotations
 
 import time
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,21 @@ def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
     return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
 
 
+def _fetch_facts(cik: int, attempts: int = 3) -> dict[str, Any]:
+    """Download companyfacts, retrying transient failures (404 means the company has none)."""
+    for attempt in range(1, attempts + 1):
+        try:
+            return _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 or attempt == attempts:
+                raise
+        except OSError:
+            if attempt == attempts:
+                raise
+        time.sleep(2.0 * attempt)
+    raise AssertionError("unreachable")
+
+
 def _ensure_table(con: Any) -> None:
     con.execute(
         f"""
@@ -124,18 +140,19 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
     cik_map = fetch_ticker_to_cik()
     batch: list[pd.DataFrame] = []
     fetched = 0
+    failed: list[str] = []
 
     for idx, ticker in enumerate(todo, start=1):
         cik = cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
         if cik is not None:
             try:
-                facts = _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik))
-                df = _parse_sp500_facts(ticker, facts)
+                df = _parse_sp500_facts(ticker, _fetch_facts(cik))
                 if not df.empty:
                     batch.append(df)
                     fetched += 1
-            except Exception:
-                pass
+            except Exception as exc:
+                failed.append(ticker)
+                print(f"[SP500-EDGAR] Warning: {ticker} failed ({exc}); the next refresh will retry it.")
             time.sleep(0.14)
 
         if idx % 50 == 0 or idx == len(todo):
@@ -176,7 +193,7 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
         n_rows = int(con.execute(f"SELECT COUNT(*) FROM {SP500_FUNDAMENTALS_TABLE}").fetchone()[0])
     finally:
         con.close()
-    print(f"[SP500-EDGAR] DONE: {n_companies} companies, {n_rows:,} filing rows in DuckDB.")
+    print(f"[SP500-EDGAR] DONE: {n_companies} companies, {n_rows:,} filing rows in DuckDB, {len(failed)} failed.")
     return n_companies, n_rows
 
 

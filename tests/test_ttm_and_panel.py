@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import urllib.error
 from pathlib import Path
 
 import duckdb
@@ -214,6 +215,21 @@ def test_sp500_ingest_resumes_and_refetches_old_filers(tmp_path: Path, monkeypat
     assert len(fund[fund["ticker"] == "A"]) == 1
     assert np.isclose(fund[fund["ticker"] == "B"]["roa"].iloc[-1], 0.2)  # old rows replaced, not duplicated
     assert not fund.duplicated(["ticker", "filed_date", "period_end", "form"]).any()
+
+
+def test_sec_download_retries_transient_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    def flaky(url: str) -> dict:
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.URLError("reset")
+        return {"facts": {}}
+
+    monkeypatch.setattr(sp500_edgar, "_http_get_json", flaky)
+    monkeypatch.setattr(sp500_edgar.time, "sleep", lambda _: None)
+    assert sp500_edgar._fetch_facts(1) == {"facts": {}}
+    assert len(calls) == 3
 
 
 def test_failed_download_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
