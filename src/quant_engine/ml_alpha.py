@@ -25,7 +25,7 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics, run_backtest
-from quant_engine.edgar_client import load_equity_prices_wide, load_fundamentals
+from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE, load_equity_prices_wide, load_fundamentals
 from quant_engine.optimizer import hrp_weights
 from quant_engine.phase_b import get_latest_fundamentals_as_of
 from quant_engine.schemas import SAFE_ASSET, StrategyConfig
@@ -299,6 +299,7 @@ def main() -> None:
         f"- **Evaluation Window:** `{eval_dates[0].date()}` to `{eval_dates[-1].date()}`",
         f"- **Iron Rule Winner (Stock Sleeve):** `{winner_name}` (selected strictly on OOS Sharpe)",
         f"- **V4 ETF Circuit Breaker Triggers:** `{res_v4.circuit_breaker_triggers}`",
+        FUNDAMENTALS_BASIS_LINE,
         "",
         "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",

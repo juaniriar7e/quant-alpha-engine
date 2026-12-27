@@ -20,8 +20,9 @@ import yfinance as yf
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics
 from quant_engine.data import fetch_fred_series
-from quant_engine.edgar_client import _http_get_json, fetch_ticker_to_cik
+from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE, _http_get_json, fetch_ticker_to_cik
 from quant_engine.optimizer import ledoit_wolf_cov
+from quant_engine.phase_b import get_latest_fundamentals_as_of
 from quant_engine.schemas import SAFE_ASSET
 from quant_engine.sp500_edgar import load_sp500_fundamentals
 from quant_engine.sp500_universe import load_sp500_constituents, load_sp500_prices_wide
@@ -29,6 +30,31 @@ from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, loa
 
 OUTPUT_DIR = Path("output")
 SEC_SUBMISSIONS_URL_TMPL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+
+# Macro stress brake, shared by the backtest and the dashboard
+BRAKE_VIX = 30.0
+BRAKE_HY_SPREAD = 5.5
+BRAKE_BREADTH = 0.35
+BRAKE_SCALE = 0.65  # stock weights are multiplied by this; the rest moves to SHY/IEF
+
+
+def macro_brake_status(vix: float | None, hy_spread: float | None, breadth: float | None) -> str:
+    """Brake label for display. Never reports NORMAL unless all three inputs are available."""
+    if (
+        (vix is not None and vix >= BRAKE_VIX)
+        or (hy_spread is not None and hy_spread >= BRAKE_HY_SPREAD)
+        or (breadth is not None and breadth < BRAKE_BREADTH)
+    ):
+        return f"DEFENSIVE (STOCKS -{1.0 - BRAKE_SCALE:.0%})"
+    if vix is None or hy_spread is None or breadth is None:
+        return "NO DATA"
+    return "NORMAL"
+
+
+SURVIVORSHIP_NOTE = (
+    "> **Survivorship Bias Caveat:** this backtest uses today's S&P 500 members (plus selected ADRs) for the whole "
+    "period, so V5/V6 returns are biased upward versus `SPY_BuyHold`."
+)
 
 
 def _z_clip(s: pd.Series, clip: float = 3.0) -> pd.Series:
@@ -56,23 +82,20 @@ def _refresh_fred_macro() -> pd.DataFrame:
 
 def _compute_pit_fundamentals_with_deltas(fund_df: pd.DataFrame, as_of_dt: pd.Timestamp) -> pd.DataFrame:
     """Strictly point-in-time snapshot (`filed_date <= as_of_dt`) with Sloan Accruals & Piotroski Delta ROA."""
-    elig = fund_df[fund_df["filed_date"] <= as_of_dt]
-    if elig.empty:
+    # Accruals row by row, so cash flow and income always belong to the same period
+    elig = fund_df[fund_df["filed_date"] <= as_of_dt].assign(
+        accruals_quality=lambda d: d["ocf_to_assets"] - d["roa"]
+    )
+    latest = get_latest_fundamentals_as_of(elig, as_of_dt).set_index("ticker")
+    if latest.empty:
         return pd.DataFrame()
 
-    elig_sorted = elig.sort_values(["ticker", "filed_date", "period_end"])
-    latest = elig_sorted.groupby("ticker", as_index=False).last().set_index("ticker")
-
-    # 1 year prior filing per ticker (strictly filed_date <= as_of_dt - 300 days)
-    yr_ago_cutoff = as_of_dt - pd.Timedelta(days=300)
-    elig_prev = elig_sorted[elig_sorted["filed_date"] <= yr_ago_cutoff]
-    if not elig_prev.empty:
-        prev = elig_prev.groupby("ticker", as_index=False).last().set_index("ticker")
-        latest["roa_1yr_ago"] = prev["roa"].reindex(latest.index)
-    else:
-        latest["roa_1yr_ago"] = np.nan
-
-    latest["accruals_quality"] = latest["ocf_to_assets"] - latest["roa"]
+    # Same fiscal period one year earlier, matched on period_end (still only filed_date <= as_of_dt)
+    roa_hist = elig.dropna(subset=["roa"]).sort_values(["ticker", "filed_date", "period_end"])
+    current_end = roa_hist.groupby("ticker")["period_end"].last()
+    age_days = (roa_hist["ticker"].map(current_end) - roa_hist["period_end"]).dt.days
+    prev = roa_hist[age_days.between(350, 380)].sort_values(["ticker", "period_end", "filed_date"])
+    latest["roa_1yr_ago"] = prev.groupby("ticker")["roa"].last().reindex(latest.index)
     latest["delta_roa"] = latest["roa"] - latest["roa_1yr_ago"]
     return latest
 
@@ -314,11 +337,11 @@ def _run_backtest_variant(
                     if not hs.empty:
                         hy_val = float(hs.iloc[-1])
 
-            brake_triggered = vix_val >= 30.0
+            brake_triggered = vix_val >= BRAKE_VIX
             if variant == "v6":
-                brake_triggered = brake_triggered or (hy_val >= 5.5) or (breadth_200d < 0.35)
+                brake_triggered = brake_triggered or (hy_val >= BRAKE_HY_SPREAD) or (breadth_200d < BRAKE_BREADTH)
             if brake_triggered:
-                w_dict = {t: w * 0.65 for t, w in w_dict.items()}
+                w_dict = {t: w * BRAKE_SCALE for t, w in w_dict.items()}
                 brake_months += 1
 
             def_target = SAFE_ASSET
@@ -377,13 +400,24 @@ def main() -> None:
     if v6_top25 is not None and not v6_top25.empty:
         conv_df = _fetch_live_conviction_overlay(v6_top25["ticker"].tolist())
 
+    hy_start = macro_wide["BAMLH0A0HYM2"].first_valid_index() if "BAMLH0A0HYM2" in macro_wide.columns else None
+    hy_note = (
+        "- **HY Spread History:** not available, so the brake uses only VIX and Breadth"
+        if hy_start is None
+        else f"- **HY Spread History:** starts `{hy_start.date()}` (FRED); before that the brake uses only VIX and Breadth"
+    )
+
     lines = [
         "# Level 1 Complete (V6) — S&P 500 Macro-Gated + Accruals + Delta-ROA Tearsheet",
         "",
         f"- **Evaluation Window:** `{daily_dates[0].date()}` to `{daily_dates[-1].date()}`",
         f"- **SEC Companies in Panel:** `{fund_df['ticker'].nunique()}`",
         f"- **Macro Brake Months:** V6=`{v6_brakes}` (VIX/HY/Breadth) | V5=`{v5_brakes}` (VIX only)",
+        hy_note,
         "- **Tx Cost:** `10 bps`/side | `vol_63d <= 65%` | `max_per_sector=3` | `15%` Ledoit-Wolf Vol Target",
+        FUNDAMENTALS_BASIS_LINE,
+        "",
+        SURVIVORSHIP_NOTE,
         "",
         "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",

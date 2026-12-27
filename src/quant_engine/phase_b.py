@@ -17,20 +17,33 @@ import numpy as np
 import pandas as pd
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics, run_backtest
-from quant_engine.edgar_client import EQUITY_UNIVERSE, load_equity_prices_wide, load_fundamentals
+from quant_engine.edgar_client import (
+    EQUITY_UNIVERSE,
+    FUNDAMENTALS_BASIS_LINE,
+    load_equity_prices_wide,
+    load_fundamentals,
+)
 from quant_engine.schemas import SAFE_ASSET, StrategyConfig
 from quant_engine.storage import load_macro_wide, load_prices_wide
 
 OUTPUT_DIR = Path("output")
 
 
+# A ratio a company stopped reporting must become missing, not stay frozen at its last value.
+MAX_FUNDAMENTALS_AGE_DAYS = 400
+
+
 def get_latest_fundamentals_as_of(
     fund_df: pd.DataFrame,
     as_of_date: pd.Timestamp,
 ) -> pd.DataFrame:
-    """Return the most recent SEC filing per ticker with `filed_date <= as_of_date` (zero look-ahead)."""
+    """Return the most recent value of each ratio per ticker with `filed_date <= as_of_date` (zero look-ahead).
+
+    Periods that ended more than `MAX_FUNDAMENTALS_AGE_DAYS` before `as_of_date` are ignored.
+    """
     ts = pd.Timestamp(as_of_date)
-    eligible = fund_df[fund_df["filed_date"] <= ts]
+    oldest = ts - pd.Timedelta(days=MAX_FUNDAMENTALS_AGE_DAYS)
+    eligible = fund_df[(fund_df["filed_date"] <= ts) & (fund_df["period_end"] >= oldest)]
     if eligible.empty:
         return pd.DataFrame(
             columns=["ticker", "filed_date", "period_end", "form", "operating_margin", "roa", "equity_ratio"]
@@ -281,6 +294,7 @@ def run_phase_b_pipeline() -> None:
         f"- **Evaluation Window:** `{eval_dates[0].date()}` to `{eval_dates[-1].date()}`",
         f"- **Transaction Costs:** `10 bps` per side, strict `t` signal → `t+1` execution",
         f"- **Phase B Turnover:** `{pb_turnover:.2f}x/yr`",
+        FUNDAMENTALS_BASIS_LINE,
         "",
         "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",

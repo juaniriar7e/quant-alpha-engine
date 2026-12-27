@@ -3,13 +3,14 @@
 - **Evaluation Window:** `2011-02-01` to `2026-12-24`
 - **Iron Rule Winner (Stock Sleeve):** `EqualWeight_4Factor` (selected strictly on OOS Sharpe)
 - **V4 ETF Circuit Breaker Triggers:** `16`
+- **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)
 
 | Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **V4_Combined_60_40** | 9.73% | 10.16% | 0.83 | 0.56 | -17.35% |
-| **V4_ETF_Engine** | 7.75% | 9.97% | 0.67 | 0.47 | -16.55% |
-| **EqualWeight_4Factor** | 12.41% | 13.17% | 0.84 | 0.50 | -24.85% |
-| **Purged_Ridge_ML** | 11.58% | 13.84% | 0.76 | 0.48 | -24.28% |
+| **V4_Combined_60_40** | 9.40% | 10.24% | 0.79 | 0.51 | -18.53% |
+| **V4_ETF_Engine** | 7.74% | 9.97% | 0.67 | 0.47 | -16.55% |
+| **EqualWeight_4Factor** | 11.56% | 13.38% | 0.78 | 0.46 | -25.04% |
+| **Purged_Ridge_ML** | 11.21% | 13.81% | 0.73 | 0.43 | -26.26% |
 | **SPY_BuyHold** | 13.64% | 17.12% | 0.75 | 0.40 | -33.72% |
 | **Balanced_60_40** | 9.16% | 9.87% | 0.81 | 0.43 | -21.30% |
 

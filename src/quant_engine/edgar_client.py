@@ -2,6 +2,10 @@
 
 Zero-lookahead guarantee: every fundamental fact is keyed by its SEC `filed` date
 (when the public actually received the filing), NEVER by `period_end`.
+
+Comparable-period guarantee: income, revenue and cash-flow facts are converted to
+trailing twelve months (TTM). A 10-Q reports 3-month and year-to-date figures for the
+same `period_end` while a 10-K reports 12 months, so raw values are not comparable.
 """
 
 from __future__ import annotations
@@ -9,6 +13,8 @@ from __future__ import annotations
 import json
 import time
 import urllib.request
+from collections import defaultdict
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -45,12 +51,30 @@ SEC_HEADERS = {"User-Agent": "QuantAlphaEngine/1.0 (quant.research@local.dev)"}
 SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SEC_FACTS_URL_TMPL = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 
+# Ordered by priority. Companies switch tags over the years, so each concept needs its equivalents.
+NET_INCOME_TAGS: tuple[str, ...] = (
+    "NetIncomeLoss",
+    "NetIncomeLossAvailableToCommonStockholdersBasic",
+    "ProfitLoss",
+)
+EQUITY_TAGS: tuple[str, ...] = (
+    "StockholdersEquity",
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
+)
 REVENUE_TAGS: tuple[str, ...] = (
-    "RevenueFromContractWithCustomerExcludingAssessedTax",
-    "SalesRevenueNet",
     "Revenues",
+    "RevenueFromContractWithCustomerExcludingAssessedTax",
+    "RevenueFromContractWithCustomerIncludingAssessedTax",
+    "SalesRevenueNet",
 )
 VALID_FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
+
+# TTM ratios live in their own table so ratios cached before the TTM fix are never read again.
+FUNDAMENTALS_TABLE = "sec_edgar_fundamentals_ttm"
+FUNDAMENTALS_BASIS_LINE = "- **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)"
+
+_ANNUAL_MIN_DAYS, _ANNUAL_MAX_DAYS = 350, 380  # covers 52/53-week fiscal years
+_DATE_TOLERANCE_DAYS = 10
 
 
 def _http_get_json(url: str) -> dict[str, Any]:
@@ -75,7 +99,11 @@ def _extract_us_gaap_series(
     facts: dict[str, Any],
     tag_candidates: tuple[str, ...],
 ) -> pd.DataFrame:
-    """Extract USD facts across candidate US-GAAP tags, keyed by (period_end, filed_date, form)."""
+    """Extract point-in-time balance-sheet USD facts, keyed by (period_end, filed_date, form).
+
+    When several tags report the same key, the first in `tag_candidates` wins.
+    Only for instant facts (assets, equity). Use `_extract_ttm_series` for income, revenue and cash flow.
+    """
     us_gaap = facts.get("facts", {}).get("us-gaap", {})
     rows: list[dict[str, Any]] = []
     for tag in tag_candidates:
@@ -102,24 +130,100 @@ def _extract_us_gaap_series(
     if not rows:
         return pd.DataFrame(columns=["period_end", "filed_date", "form", "val"])
     df = pd.DataFrame(rows)
-    # Keep latest filed entry if duplicated for same (period_end, filed_date, form)
-    df = df.sort_values(["filed_date", "period_end"]).drop_duplicates(
-        subset=["period_end", "filed_date", "form"], keep="last"
+    df = df.sort_values(["filed_date", "period_end"], kind="stable").drop_duplicates(
+        subset=["period_end", "filed_date", "form"], keep="first"
     )
     return df[["period_end", "filed_date", "form", "val"]]
 
 
+def _days(start: date, end: date) -> int:
+    return (end - start).days + 1
+
+
+def _near(a: date, b: date) -> bool:
+    return abs((a - b).days) <= _DATE_TOLERANCE_DAYS
+
+
+def _ttm_value(
+    filing: dict[tuple[date, date], float],
+    known: dict[tuple[date, date], float],
+    end: date,
+) -> float | None:
+    """TTM value at `end`: the annual figure, or YTD + prior fiscal year - prior-year YTD."""
+    starts = [s for s, e in filing if e == end and _days(s, e) <= _ANNUAL_MAX_DAYS]
+    if not starts:
+        return None
+    start = min(starts)  # longest duration = year-to-date (or the full year)
+    value = filing[(start, end)]
+    if _days(start, end) >= _ANNUAL_MIN_DAYS:
+        return value
+
+    prior_years = [
+        (s, e)
+        for s, e in known
+        if _ANNUAL_MIN_DAYS <= _days(s, e) <= _ANNUAL_MAX_DAYS and _near(e, start - timedelta(days=1))
+    ]
+    if not prior_years:
+        return None
+    prior_year = max(prior_years, key=lambda k: k[1])
+    prior_ytd = [
+        (s, e) for s, e in known if _near(s, prior_year[0]) and _near(e, end - timedelta(days=365))
+    ]
+    if not prior_ytd:
+        return None
+    prior = min(prior_ytd, key=lambda k: abs((k[1] - (end - timedelta(days=365))).days))
+    return value + known[prior_year] - known[prior]
+
+
+def _extract_ttm_series(facts: dict[str, Any], tag_candidates: tuple[str, ...]) -> pd.DataFrame:
+    """Extract TTM USD flows keyed by (period_end, filed_date, form).
+
+    Filings are replayed in `filed` order, so each value only uses facts public on that date. TTM is
+    built within a single tag; when several tags give a value, the first in `tag_candidates` wins.
+    Periods whose TTM cannot be built are omitted rather than approximated.
+    """
+    us_gaap = facts.get("facts", {}).get("us-gaap", {})
+    best: dict[tuple[date, date, str], float] = {}
+    for tag in tag_candidates:
+        filings: dict[tuple[date, str], dict[tuple[date, date], float]] = defaultdict(dict)
+        for item in us_gaap.get(tag, {}).get("units", {}).get("USD", []):
+            form, val = item.get("form", ""), item.get("val")
+            if form not in VALID_FORMS or val is None:
+                continue
+            if not (item.get("start") and item.get("end") and item.get("filed")):
+                continue
+            period = (date.fromisoformat(item["start"]), date.fromisoformat(item["end"]))
+            filings[(date.fromisoformat(item["filed"]), form)][period] = float(val)
+
+        known: dict[tuple[date, date], float] = {}
+        for filed, form in sorted(filings):
+            filing = filings[(filed, form)]
+            known.update(filing)
+            for end in {e for _, e in filing}:
+                ttm = _ttm_value(filing, known, end)
+                if ttm is not None:
+                    best.setdefault((end, filed, form), ttm)
+
+    df = pd.DataFrame(
+        [(end, filed, form, val) for (end, filed, form), val in best.items()],
+        columns=["period_end", "filed_date", "form", "val"],
+    )
+    df["period_end"] = pd.to_datetime(df["period_end"])
+    df["filed_date"] = pd.to_datetime(df["filed_date"])
+    return df.sort_values(["filed_date", "period_end", "form"]).reset_index(drop=True)
+
+
 def parse_company_fundamentals(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
-    """Compute strictly point-in-time ratios per SEC filing."""
-    rev = _extract_us_gaap_series(facts, REVENUE_TAGS).rename(columns={"val": "revenues"})
-    op_inc = _extract_us_gaap_series(facts, ("OperatingIncomeLoss",)).rename(
+    """Compute strictly point-in-time ratios per SEC filing (flows are TTM)."""
+    rev = _extract_ttm_series(facts, REVENUE_TAGS).rename(columns={"val": "revenues"})
+    op_inc = _extract_ttm_series(facts, ("OperatingIncomeLoss",)).rename(
         columns={"val": "operating_income"}
     )
-    net_inc = _extract_us_gaap_series(facts, ("NetIncomeLoss",)).rename(
+    net_inc = _extract_ttm_series(facts, NET_INCOME_TAGS).rename(
         columns={"val": "net_income"}
     )
     assets = _extract_us_gaap_series(facts, ("Assets",)).rename(columns={"val": "assets"})
-    equity = _extract_us_gaap_series(facts, ("StockholdersEquity",)).rename(
+    equity = _extract_us_gaap_series(facts, EQUITY_TAGS).rename(
         columns={"val": "equity"}
     )
 
@@ -204,8 +308,8 @@ def fetch_and_save_sec_fundamentals(
     try:
         con.register("_tmp_fund", full_df)
         con.execute(
-            """
-            CREATE OR REPLACE TABLE sec_edgar_fundamentals AS
+            f"""
+            CREATE OR REPLACE TABLE {FUNDAMENTALS_TABLE} AS
             SELECT
                 CAST(ticker AS VARCHAR) AS ticker,
                 CAST(filed_date AS DATE) AS filed_date,
@@ -219,21 +323,21 @@ def fetch_and_save_sec_fundamentals(
             """
         )
         con.unregister("_tmp_fund")
-        count = int(con.execute("SELECT COUNT(*) FROM sec_edgar_fundamentals").fetchone()[0])
+        count = int(con.execute(f"SELECT COUNT(*) FROM {FUNDAMENTALS_TABLE}").fetchone()[0])
     finally:
         con.close()
-    print(f"[EDGAR] Saved {count} rows to sec_edgar_fundamentals.")
+    print(f"[EDGAR] Saved {count} rows to {FUNDAMENTALS_TABLE}.")
     return count
 
 
 def fetch_and_save_equity_prices(
     tickers: tuple[str, ...] = EQUITY_UNIVERSE,
     start: str = "2010-01-01",
-    end: str = "2026-12-31",
+    end: str | None = None,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> int:
     """Download split/dividend-adjusted daily prices for EQUITY_UNIVERSE and save to DuckDB."""
-    print(f"[PRICES] Downloading {len(tickers)} equities ({start} -> {end}) via yfinance...")
+    print(f"[PRICES] Downloading {len(tickers)} equities ({start} -> {end or 'today'}) via yfinance...")
     raw = yf.download(
         list(tickers),
         start=start,
@@ -294,9 +398,9 @@ def load_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     con = _connect(db_path)
     try:
         df = con.execute(
-            """
+            f"""
             SELECT ticker, filed_date, period_end, form, operating_margin, roa, equity_ratio
-            FROM sec_edgar_fundamentals
+            FROM {FUNDAMENTALS_TABLE}
             ORDER BY ticker, filed_date, period_end
             """
         ).df()

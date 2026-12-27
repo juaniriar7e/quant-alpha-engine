@@ -5,6 +5,9 @@ Hard safety guards:
   - No-short guard: SELL orders are never emitted for unheld symbols and are clamped to <= current_market_value.
   - Execution order: SELL orders first, then BUY orders.
   - Dry-run is the default; `--execute` is required to submit real paper orders.
+
+Slippage: each submitted order carries the signal's close price in its `client_order_id`, so the
+TCA sync compares the fill with the price the decision was based on, even if the local DB is lost.
 """
 
 from __future__ import annotations
@@ -12,19 +15,32 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import urllib.request
-from datetime import datetime, timezone
+import uuid
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from quant_engine.edgar_client import load_equity_prices_wide, load_fundamentals
 from quant_engine.ml_alpha import FACTOR_COLS, compute_four_factors_as_of
 from quant_engine.optimizer import hrp_weights
 from quant_engine.schemas import SAFE_ASSET, StrategyConfig
 from quant_engine.signals import compute_target_weights_as_of
-from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide
+from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide, missing_tables
 
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
+
+_CLIENT_ID_RE = re.compile(r"^qae-(\d{8})-(\d+\.\d+)-[0-9a-f]+$")
+_MAX_REFERENCE_AGE_DAYS = 7
+
+
+class TcaSyncResult(NamedTuple):
+    """Outcome of a TCA sync."""
+
+    logged: int
+    already_logged: int
+    no_reference_price: int
 
 
 def _assert_paper_url(base_url: str) -> None:
@@ -130,6 +146,42 @@ def build_safe_rebalance_orders(
     return sells + buys
 
 
+def attach_reference_prices(
+    orders: list[dict[str, Any]],
+    as_of: str,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> list[dict[str, Any]]:
+    """Add the signal's close price (`ref_price`) to each order; symbols without a recent close get None."""
+    closes: dict[str, float] = {}
+    tables = [t for t in ("equity_prices_daily", "market_prices_daily") if not missing_tables((t,), db_path)]
+    con = _connect(db_path)
+    try:
+        for table in tables:
+            rows = con.execute(
+                f"""
+                SELECT ticker, arg_max(adj_close, trade_date)
+                FROM {table}
+                WHERE trade_date BETWEEN CAST(? AS DATE) - {_MAX_REFERENCE_AGE_DAYS} AND CAST(? AS DATE)
+                GROUP BY ticker
+                """,
+                [as_of, as_of],
+            ).fetchall()
+            closes.update({t: float(px) for t, px in rows})
+    finally:
+        con.close()
+    return [{**o, "as_of": as_of, "ref_price": closes.get(o["symbol"])} for o in orders]
+
+
+def _make_client_order_id(as_of: str, ref_price: float) -> str:
+    return f"qae-{date.fromisoformat(as_of):%Y%m%d}-{ref_price:.4f}-{uuid.uuid4().hex[:12]}"
+
+
+def _reference_price(client_order_id: str | None) -> float | None:
+    match = _CLIENT_ID_RE.match(client_order_id or "")
+    price = float(match.group(2)) if match else 0.0
+    return price if price > 0 else None
+
+
 def submit_paper_rebalance(
     orders_or_sheet: Any,
     base_url: str = PAPER_BASE_URL,
@@ -146,6 +198,8 @@ def submit_paper_rebalance(
                 "type": "market",
                 "time_in_force": "day",
                 "notional": round(abs(o.delta_notional_usd), 2),
+                "as_of": orders_or_sheet.as_of_date.isoformat(),
+                "ref_price": o.last_close,
             }
             for o in orders_or_sheet.orders
             if o.action in ("BUY", "SELL") and abs(o.delta_notional_usd) >= 1.0
@@ -162,6 +216,8 @@ def submit_paper_rebalance(
             "time_in_force": o.get("time_in_force", "day"),
             "notional": round(float(o["notional"]), 2),
         }
+        if o.get("ref_price") and o.get("as_of"):
+            payload["client_order_id"] = _make_client_order_id(o["as_of"], o["ref_price"])
         if dry_run:
             results.append({"status": "DRY_RUN", **o})
         else:
@@ -177,6 +233,8 @@ def log_tca_fill(
     fill_price: float,
     qty: float,
     db_path: Path = DEFAULT_DB_PATH,
+    order_id: str | None = None,
+    filled_at: datetime | None = None,
 ) -> float:
     """Compute signed slippage_bps and persist execution fill into DuckDB `paper_fills_tca`."""
     side_norm = side.upper()
@@ -203,9 +261,23 @@ def log_tca_fill(
             )
             """
         )
+        con.execute("ALTER TABLE paper_fills_tca ADD COLUMN IF NOT EXISTS order_id VARCHAR")
         con.execute(
-            "INSERT INTO paper_fills_tca VALUES (?, ?, ?, ?, ?, ?, ?)",
-            [datetime.now(timezone.utc), ticker, side_norm, expected_price, fill_price, qty, signed_slippage_bps],
+            """
+            INSERT INTO paper_fills_tca
+                (filled_at, ticker, side, expected_price, fill_price, qty, slippage_bps, order_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                filled_at or datetime.now(timezone.utc),
+                ticker,
+                side_norm,
+                expected_price,
+                fill_price,
+                qty,
+                signed_slippage_bps,
+                order_id,
+            ],
         )
     finally:
         con.close()
@@ -213,10 +285,31 @@ def log_tca_fill(
     return round(signed_slippage_bps, 4)
 
 
-def sync_tca_from_alpaca(base_url: str = PAPER_BASE_URL, limit: int = 25, db_path: Path = DEFAULT_DB_PATH) -> int:
-    """Fetch closed paper orders from Alpaca and log filled executions into DuckDB `paper_fills_tca`."""
+def _logged_order_ids(db_path: Path) -> set[str]:
+    if missing_tables(("paper_fills_tca",), db_path):
+        return set()
+    con = _connect(db_path)
+    try:
+        con.execute("ALTER TABLE paper_fills_tca ADD COLUMN IF NOT EXISTS order_id VARCHAR")
+        rows = con.execute("SELECT order_id FROM paper_fills_tca WHERE order_id IS NOT NULL").fetchall()
+        return {row[0] for row in rows}
+    finally:
+        con.close()
+
+
+def sync_tca_from_alpaca(
+    base_url: str = PAPER_BASE_URL,
+    limit: int = 100,
+    db_path: Path = DEFAULT_DB_PATH,
+) -> TcaSyncResult:
+    """Log new filled paper orders into DuckDB `paper_fills_tca`, once per order.
+
+    Orders without a reference price (placed by hand or before it was recorded) are counted, not logged:
+    their slippage is unknown, not zero.
+    """
     orders = _alpaca_request("GET", f"/v2/orders?status=closed&limit={limit}", base_url=base_url)
-    logged = 0
+    seen = _logged_order_ids(db_path)
+    logged = already_logged = no_reference = 0
     for o in orders:
         if o.get("status") != "filled":
             continue
@@ -224,17 +317,27 @@ def sync_tca_from_alpaca(base_url: str = PAPER_BASE_URL, limit: int = 25, db_pat
         qty = o.get("filled_qty")
         if fill_px is None or qty is None or float(fill_px) <= 0 or float(qty) <= 0:
             continue
-        fill_f = float(fill_px)
+        order_id = str(o["id"])
+        if order_id in seen:
+            already_logged += 1
+            continue
+        expected = _reference_price(o.get("client_order_id"))
+        if expected is None:
+            no_reference += 1
+            continue
         log_tca_fill(
             ticker=str(o["symbol"]).upper(),
             side=str(o["side"]).upper(),
-            expected_price=fill_f,
-            fill_price=fill_f,
+            expected_price=expected,
+            fill_price=float(fill_px),
             qty=float(qty),
             db_path=db_path,
+            order_id=order_id,
+            filled_at=datetime.fromisoformat(o["filled_at"]) if o.get("filled_at") else None,
         )
+        seen.add(order_id)
         logged += 1
-    return logged
+    return TcaSyncResult(logged, already_logged, no_reference)
 
 
 def compute_v4_target_weights(mode: str = "combined") -> tuple[str, dict[str, float]]:
@@ -286,13 +389,16 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.sync_tca:
-        n = sync_tca_from_alpaca()
-        print(f"[TCA] Synced {n} filled paper orders to DuckDB `paper_fills_tca`.")
+        res = sync_tca_from_alpaca()
+        print(
+            f"[TCA] Logged {res.logged} new fills to DuckDB `paper_fills_tca` "
+            f"({res.already_logged} already logged, {res.no_reference_price} without a reference price)."
+        )
         return
 
     equity_usd, _cur_w, cur_mv = fetch_alpaca_account_and_positions()
     as_of_str, target_w = compute_v4_target_weights(mode=args.mode)
-    orders = build_safe_rebalance_orders(target_w, equity_usd, cur_mv)
+    orders = attach_reference_prices(build_safe_rebalance_orders(target_w, equity_usd, cur_mv), as_of_str)
     dry_run = not args.execute
     results = submit_paper_rebalance(orders, base_url=PAPER_BASE_URL, dry_run=dry_run)
 

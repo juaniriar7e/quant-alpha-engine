@@ -14,6 +14,7 @@ from quant_engine.storage import (
     DEFAULT_DB_PATH,
     load_macro_wide,
     load_prices_wide,
+    missing_tables,
     record_paper_order_sheet,
 )
 
@@ -26,7 +27,7 @@ def run_full_pipeline(
 ) -> dict[str, Any]:
     """Run full point-in-time backtest, robustness grid, tearsheet, and paper order sheet."""
     cfg = cfg or StrategyConfig()
-    if refresh_data or not db_path.exists():
+    if refresh_data or missing_tables(("market_prices_daily", "macro_fred_daily"), db_path):
         ingest_all_market_data(db_path=db_path)
 
     prices_wide = load_prices_wide(db_path=db_path)
