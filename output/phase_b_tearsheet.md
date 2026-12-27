@@ -2,13 +2,14 @@
 
 - **Evaluation Window:** `2011-02-01` to `2026-12-24`
 - **Transaction Costs:** `10 bps` per side, strict `t` signal → `t+1` execution
-- **Phase B Turnover:** `2.70x/yr`
+- **Phase B Turnover:** `2.62x/yr`
+- **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)
 
 | Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Combined_60_40** | 11.75% | 11.77% | 0.88 | 0.66 | -17.87% |
-| **QualityMom_Stocks** | 15.69% | 15.42% | 0.93 | 0.72 | -21.81% |
-| **AlphaEngine** | 8.99% | 10.58% | 0.74 | 0.58 | -15.62% |
+| **Combined_60_40** | 10.94% | 11.31% | 0.85 | 0.58 | -18.76% |
+| **QualityMom_Stocks** | 15.52% | 15.38% | 0.92 | 0.69 | -22.41% |
+| **AlphaEngine** | 7.74% | 9.97% | 0.67 | 0.47 | -16.55% |
 | **SPY_BuyHold** | 13.64% | 17.12% | 0.75 | 0.40 | -33.72% |
 | **Balanced_60_40** | 9.16% | 9.87% | 0.81 | 0.43 | -21.30% |
 
