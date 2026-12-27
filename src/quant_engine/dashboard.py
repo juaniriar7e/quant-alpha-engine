@@ -169,12 +169,13 @@ def render_dashboard() -> None:
             if rb["orders"]:
                 st.dataframe(pd.DataFrame(rb["orders"]), use_container_width=True)
 
-    tab1, tab2, tab3, tab4 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
         [
             "Overview & Backtest V4",
             "Order Sheet & Signals",
             "Paper Ledger & TCA",
             "Stress Tests",
+            "Documentation & Guide",
         ]
     )
 
@@ -244,6 +245,60 @@ def render_dashboard() -> None:
             st.markdown(stress_path.read_text())
         else:
             st.info("Run `uv run python -m quant_engine.stress_suite` to generate `output/stress_test_report.md`.")
+
+    with tab5:
+        st.markdown(
+            """
+## Guide: How to Interpret Charts & Operate the Engine
+
+### 1. How to Read Each Chart
+
+* **Equity Curve (Log Scale — Top Panel):**
+  * Shows the growth of `$1` invested from 2011 to today, net of `10 bps/side` transaction costs.
+  * **Why log scale:** A `+10%` gain has the exact same visual height in 2012 as in 2026, allowing you to verify whether the edge persists in modern markets (`2023–2026`) rather than relying on one lucky decade.
+  * **Decision rule:** Look for steady upward compounding with smaller shocks than `SPY`.
+
+* **Underwater Drawdown (Middle Panel):**
+  * Shows the percentage loss from the previous all-time high on every trading day (`0%` = all-time high; `-17%` = portfolio is 17% below its peak).
+  * **Why it matters most:** Measures real psychological pain during crises (2020 COVID crash, 2022 rate-hike bear market).
+  * **Decision rule:** Ask yourself if you can hold through the historical max drawdown without panic-selling. If `-17%` feels too high, lower `target_annual_vol` (e.g., from `14%` to `10%`).
+
+* **Risk vs. Defensive Allocation (Bottom Panel):**
+  * Shows the percentage of capital invested in risk ETFs/stocks vs. parked defensively in T-Bills (`SHY`) or Treasuries (`IEF`).
+  * **Decision rule:** Defensive allocation should rise during systemic stress (`2020`, `2022`) and return to risk assets during calm bull regimes (`2023–2026`).
+
+---
+
+### 2. Key Performance Metrics
+
+| Metric | Meaning |
+| :--- | :--- |
+| **CAGR** | Compound Annual Growth Rate net of transaction costs. |
+| **Ann. Vol** | Annualized volatility (standard deviation of returns). Lower = smoother ride. |
+| **Sharpe (vs SHY)** | Excess return over T-Bills per unit of total volatility. Above `0.80` unlevered over 15+ years is strong. |
+| **Calmar** | `CAGR / |Max Drawdown|`. Measures reward per unit of worst-case crisis pain. |
+| **Max Drawdown** | Worst peak-to-trough decline over the full period. |
+| **Slippage (TCA, bps)** | Difference between expected close price and actual Alpaca fill price (`1 bp = 0.01%`). Keep average `< 15 bps`. |
+
+---
+
+### 3. Operating Workflow (Zero Terminal Needed)
+
+1. **Refresh Market & Macro Data (Sidebar):** Pulls latest split/dividend-adjusted ETF prices and official FRED macro series (`VIX`, `10Y-2Y` spread, `DFF`) into DuckDB.
+2. **Run V4 Backtest (Sidebar):** Recomputes the full zero-lookahead V4 tearsheet, 4-factor stock model, and updated monthly order sheet.
+3. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed).
+4. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code).
+5. **Sync Alpaca TCA Fills:** After market orders fill, click `Sync Alpaca TCA Fills` to record actual fill prices and realized slippage in the **Paper Ledger & TCA** tab.
+
+---
+
+### 4. Regime & Discipline Rules
+
+* **RISK_ON:** Healthy market (`VIX < 30`, broad uptrend). Capital deploys into top-ranked Momentum + Quality assets.
+* **CAUTIOUS / STRESS_DEFENSIVE:** Trend gates breached or `VIX >= 30`. The engine automatically rotates capital into `SHY`/`IEF` — do not manually override the defensive brake.
+* **Evaluation horizon:** Even strong systematic strategies experience negative months (~35% of the time). Evaluate live Paper Trading over **3–6+ months** before making any parameter changes or real-capital decisions.
+            """
+        )
 
 
 if __name__ == "__main__":
