@@ -1,0 +1,186 @@
+"""Full S&P 500 + Global ADRs Point-in-Time SEC EDGAR Fundamental Ingester.
+
+Extracts strictly point-in-time `10-K` and `10-Q` USD facts indexed by `filed_date`
+(NEVER `period_end`!) into DuckDB table `sec_edgar_fundamentals_sp500`.
+Resumable: skips tickers already present in the table.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from quant_engine.edgar_client import (
+    REVENUE_TAGS,
+    SEC_FACTS_URL_TMPL,
+    _extract_us_gaap_series,
+    _http_get_json,
+    fetch_ticker_to_cik,
+)
+from quant_engine.sp500_universe import load_sp500_constituents
+from quant_engine.storage import DEFAULT_DB_PATH, _connect
+
+OCF_TAGS: tuple[str, ...] = ("NetCashProvidedByUsedInOperatingActivities",)
+
+
+def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
+    rev = _extract_us_gaap_series(facts, REVENUE_TAGS).rename(columns={"val": "revenues"})
+    op_inc = _extract_us_gaap_series(facts, ("OperatingIncomeLoss",)).rename(
+        columns={"val": "operating_income"}
+    )
+    net_inc = _extract_us_gaap_series(facts, ("NetIncomeLoss",)).rename(
+        columns={"val": "net_income"}
+    )
+    assets = _extract_us_gaap_series(facts, ("Assets",)).rename(columns={"val": "assets"})
+    equity = _extract_us_gaap_series(facts, ("StockholdersEquity",)).rename(
+        columns={"val": "equity"}
+    )
+    ocf = _extract_us_gaap_series(facts, OCF_TAGS).rename(columns={"val": "ocf"})
+
+    if assets.empty:
+        return pd.DataFrame()
+
+    m = assets.merge(equity, on=["period_end", "filed_date", "form"], how="outer")
+    m = m.merge(net_inc, on=["period_end", "filed_date", "form"], how="outer")
+    m = m.merge(op_inc, on=["period_end", "filed_date", "form"], how="outer")
+    m = m.merge(rev, on=["period_end", "filed_date", "form"], how="outer")
+    m = m.merge(ocf, on=["period_end", "filed_date", "form"], how="outer")
+
+    m["operating_margin"] = (m["operating_income"] / m["revenues"].where(m["revenues"] > 0)).clip(-0.5, 0.8)
+    m["roa"] = (m["net_income"] / m["assets"].where(m["assets"] > 0)).clip(-0.3, 0.5)
+    m["equity_ratio"] = (m["equity"] / m["assets"].where(m["assets"] > 0)).clip(-0.2, 1.0)
+    m["ocf_to_assets"] = (m["ocf"] / m["assets"].where(m["assets"] > 0)).clip(-0.3, 0.5)
+
+    m["ticker"] = ticker
+    out = m[
+        [
+            "ticker",
+            "filed_date",
+            "period_end",
+            "form",
+            "operating_margin",
+            "roa",
+            "equity_ratio",
+            "ocf_to_assets",
+        ]
+    ].dropna(subset=["filed_date"])
+    out = out.dropna(how="all", subset=["operating_margin", "roa", "equity_ratio", "ocf_to_assets"])
+    return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
+
+
+def _ensure_table(con: Any) -> None:
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sec_edgar_fundamentals_sp500 (
+            ticker VARCHAR,
+            filed_date DATE,
+            period_end DATE,
+            form VARCHAR,
+            operating_margin DOUBLE,
+            roa DOUBLE,
+            equity_ratio DOUBLE,
+            ocf_to_assets DOUBLE
+        )
+        """
+    )
+
+
+def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
+    const_df = load_sp500_constituents(db_path)
+    tickers = const_df["ticker"].tolist()
+
+    con = _connect(db_path)
+    try:
+        _ensure_table(con)
+        existing = {
+            row[0]
+            for row in con.execute("SELECT DISTINCT ticker FROM sec_edgar_fundamentals_sp500").fetchall()
+        }
+    finally:
+        con.close()
+
+    todo = [t for t in tickers if t not in existing]
+    print(f"[SP500-EDGAR] Total tickers={len(tickers)}, cached={len(existing)}, to_fetch={len(todo)}")
+
+    cik_map = fetch_ticker_to_cik()
+    batch: list[pd.DataFrame] = []
+    fetched = 0
+
+    for idx, ticker in enumerate(todo, start=1):
+        cik = cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
+        if cik is not None:
+            try:
+                facts = _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik))
+                df = _parse_sp500_facts(ticker, facts)
+                if not df.empty:
+                    batch.append(df)
+                    fetched += 1
+            except Exception:
+                pass
+            time.sleep(0.14)
+
+        if idx % 50 == 0 or idx == len(todo):
+            if batch:
+                chunk_df = pd.concat(batch, ignore_index=True)
+                con = _connect(db_path)
+                try:
+                    con.register("_tmp_s5_fund", chunk_df)
+                    con.execute(
+                        """
+                        INSERT INTO sec_edgar_fundamentals_sp500
+                        SELECT
+                            CAST(ticker AS VARCHAR),
+                            CAST(filed_date AS DATE),
+                            CAST(period_end AS DATE),
+                            CAST(form AS VARCHAR),
+                            CAST(operating_margin AS DOUBLE),
+                            CAST(roa AS DOUBLE),
+                            CAST(equity_ratio AS DOUBLE),
+                            CAST(ocf_to_assets AS DOUBLE)
+                        FROM _tmp_s5_fund
+                        """
+                    )
+                    con.unregister("_tmp_s5_fund")
+                finally:
+                    con.close()
+                batch.clear()
+            print(f"[{idx}/{len(todo)}] fetched={fetched} (saved batch to DuckDB)")
+
+    con = _connect(db_path)
+    try:
+        n_companies = int(
+            con.execute("SELECT COUNT(DISTINCT ticker) FROM sec_edgar_fundamentals_sp500").fetchone()[0]
+        )
+        n_rows = int(con.execute("SELECT COUNT(*) FROM sec_edgar_fundamentals_sp500").fetchone()[0])
+    finally:
+        con.close()
+    print(f"[SP500-EDGAR] DONE: {n_companies} companies, {n_rows:,} filing rows in DuckDB.")
+    return n_companies, n_rows
+
+
+def load_sp500_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    con = _connect(db_path)
+    try:
+        df = con.execute(
+            """
+            SELECT ticker, filed_date, period_end, form, operating_margin, roa, equity_ratio, ocf_to_assets
+            FROM sec_edgar_fundamentals_sp500
+            ORDER BY ticker, filed_date, period_end
+            """
+        ).df()
+    finally:
+        con.close()
+    df["filed_date"] = pd.to_datetime(df["filed_date"])
+    df["period_end"] = pd.to_datetime(df["period_end"])
+    return df
+
+
+def main() -> None:
+    ingest_sp500_edgar()
+
+
+if __name__ == "__main__":
+    main()

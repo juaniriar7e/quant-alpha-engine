@@ -30,6 +30,7 @@ FRED_SERIES: dict[str, str] = {
     "VIXCLS": "CBOE Volatility Index (VIX)",
     "T10Y2Y": "10Y-2Y Treasury Yield Spread",
     "DFF": "Effective Federal Funds Rate",
+    "BAMLH0A0HYM2": "ICE BofA US High Yield Option-Adjusted Spread",
 }
 
 

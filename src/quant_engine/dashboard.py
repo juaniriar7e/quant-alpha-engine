@@ -169,13 +169,14 @@ def render_dashboard() -> None:
             if rb["orders"]:
                 st.dataframe(pd.DataFrame(rb["orders"]), use_container_width=True)
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
         [
             "Overview & Backtest V4",
             "Order Sheet & Signals",
             "Paper Ledger & TCA",
             "Stress Tests",
             "Documentation & Guide",
+            "S&P 500 V6 Stock Picker",
         ]
     )
 
@@ -299,6 +300,131 @@ def render_dashboard() -> None:
 * **Evaluation horizon:** Even strong systematic strategies experience negative months (~35% of the time). Evaluate live Paper Trading over **3–6+ months** before making any parameter changes or real-capital decisions.
             """
         )
+
+
+    with tab6:
+        st.subheader("S&P 500 V6 Stock Picker — Level 1 Complete")
+        if st.button("Refresh V6 Signals & Live Overlay", use_container_width=False):
+            with st.spinner("Refreshing V6 scoring, FRED HY spread, Form 4 & EPS Surprise overlay..."):
+                try:
+                    from quant_engine.sp500_v6_level1 import main as run_v6_level1
+
+                    run_v6_level1()
+                    st.success("V6 signals, live conviction overlay, and CSV/tearsheet updated.")
+                except Exception as exc:
+                    st.error(f"V6 refresh failed: {exc}")
+
+        # Macro Regime Strip (point-in-time from DuckDB, graceful fallback)
+        vix_df = _query_duckdb_safe(
+            "SELECT value FROM macro_fred_daily WHERE series_id = 'VIXCLS' ORDER BY obs_date DESC LIMIT 1"
+        )
+        hy_df = _query_duckdb_safe(
+            "SELECT value FROM macro_fred_daily WHERE series_id = 'BAMLH0A0HYM2' ORDER BY obs_date DESC LIMIT 1"
+        )
+        breadth_df = _query_duckdb_safe(
+            """
+            WITH recent AS (
+                SELECT ticker, trade_date, adj_close,
+                       AVG(adj_close) OVER (PARTITION BY ticker ORDER BY trade_date ROWS BETWEEN 199 PRECEDING AND CURRENT ROW) AS sma200,
+                       ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY trade_date DESC) AS rn
+                FROM sp500_prices_daily
+            )
+            SELECT AVG(CASE WHEN adj_close > sma200 THEN 1.0 ELSE 0.0 END) AS breadth
+            FROM recent WHERE rn = 1
+            """
+        )
+        vix_val = float(vix_df.iloc[0]["value"]) if not vix_df.empty else None
+        hy_val = float(hy_df.iloc[0]["value"]) if not hy_df.empty else None
+        breadth_val = (
+            float(breadth_df.iloc[0]["breadth"])
+            if not breadth_df.empty and pd.notna(breadth_df.iloc[0]["breadth"])
+            else None
+        )
+
+        brake_on = (
+            (vix_val is not None and vix_val >= 30.0)
+            or (hy_val is not None and hy_val >= 5.5)
+            or (breadth_val is not None and breadth_val < 0.35)
+        )
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("VIX (FRED)", f"{vix_val:.2f}" if vix_val is not None else "N/A")
+        m2.metric("HY Credit Spread", f"{hy_val:.2f}%" if hy_val is not None else "N/A")
+        m3.metric("S&P 500 Breadth (>200d)", f"{breadth_val*100:.1f}%" if breadth_val is not None else "N/A")
+        m4.metric("Macro Brake", "DEFENSIVE 50% CASH" if brake_on else "NORMAL")
+
+        # Load Top 15 CSV (works both locally and on Streamlit Cloud without DuckDB)
+        v6_csv = OUTPUT_DIR / "v6_level1_top15.csv"
+        if v6_csv.exists():
+            df_v6 = pd.read_csv(v6_csv)
+            fc1, fc2, fc3 = st.columns(3)
+            sectors = sorted(df_v6["Sector"].dropna().unique().tolist())
+            sel_sectors = fc1.multiselect("Filter by Sector", options=sectors, default=sectors)
+            min_eps = fc2.number_input("Min EPS Surprise (%)", value=-100.0, step=1.0)
+            min_f4 = fc3.number_input("Min Form 4 Filings (90d)", value=0, step=1)
+
+            filtered = df_v6[df_v6["Sector"].isin(sel_sectors)].copy()
+            if "EPS_Surprise_pct" in filtered.columns:
+                filtered = filtered[filtered["EPS_Surprise_pct"].fillna(-999.0) >= min_eps]
+            if "Form4_90d" in filtered.columns:
+                filtered = filtered[filtered["Form4_90d"].fillna(0) >= min_f4]
+
+            st.subheader("Top Ranked Opportunities (V6 Level 1)")
+            st.dataframe(filtered, use_container_width=True)
+
+            # Single-Stock Decision Drilldown
+            st.subheader("Single-Stock Decision Drilldown")
+            tickers_avail = df_v6["Ticker"].tolist()
+            pick = st.selectbox("Select Ticker", options=tickers_avail, index=0)
+            row_pick = df_v6[df_v6["Ticker"] == pick].iloc[0]
+
+            d1, d2 = st.columns(2)
+            with d1:
+                px_hist = _query_duckdb_safe(
+                    f"""
+                    SELECT trade_date, adj_close,
+                           AVG(adj_close) OVER (ORDER BY trade_date ROWS BETWEEN 199 PRECEDING AND CURRENT ROW) AS sma_200
+                    FROM sp500_prices_daily
+                    WHERE ticker = '{pick}'
+                    ORDER BY trade_date
+                    """
+                )
+                if not px_hist.empty:
+                    px_hist["trade_date"] = pd.to_datetime(px_hist["trade_date"])
+                    px_tail = px_hist.tail(378).set_index("trade_date")[["adj_close", "sma_200"]]
+                    st.caption(f"{pick} — Price vs 200-Day SMA (Last 18 Months)")
+                    st.line_chart(px_tail)
+                else:
+                    st.info("Price history unavailable (DuckDB not present in this environment).")
+
+            with d2:
+                st.caption(f"{pick} — Factor Profile & Conviction")
+                factor_series = pd.Series(
+                    {
+                        "12m Momentum %": float(row_pick.get("Mom_12m_pct", 0.0) or 0.0),
+                        "Accruals %": float(row_pick.get("Accruals_pct", 0.0) or 0.0),
+                        "Delta ROA %": float(row_pick.get("Delta_ROA_pct", 0.0) or 0.0) if pd.notna(row_pick.get("Delta_ROA_pct")) else 0.0,
+                        "63d Vol %": float(row_pick.get("Vol_63d_pct", 0.0) or 0.0),
+                    }
+                )
+                st.bar_chart(factor_series)
+                k1, k2, k3 = st.columns(3)
+                k1.metric("V6 Score", f"{row_pick['V6_Score']:.3f}")
+                f4_v = row_pick.get("Form4_90d")
+                k2.metric("Form 4 (90d)", str(int(f4_v)) if pd.notna(f4_v) else "N/A")
+                eps_v = row_pick.get("EPS_Surprise_pct")
+                k3.metric("EPS Surp %", f"{eps_v:+.2f}%" if pd.notna(eps_v) else "N/A")
+
+            # Sector Allocation
+            st.subheader("Sector Allocation (Max 3 Stocks per Sector Cap)")
+            sec_weights = df_v6.groupby("Sector")["Target_Weight_pct"].sum().sort_values(ascending=False)
+            st.bar_chart(sec_weights)
+        else:
+            st.info("Run `uv run python -m quant_engine.sp500_v6_level1` to generate `output/v6_level1_top15.csv`.")
+
+        v6_ts = OUTPUT_DIR / "v6_level1_tearsheet.md"
+        if v6_ts.exists():
+            with st.expander("V6 vs V5 vs SPY Backtest Summary"):
+                st.markdown(v6_ts.read_text())
 
 
 if __name__ == "__main__":

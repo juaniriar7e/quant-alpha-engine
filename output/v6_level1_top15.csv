@@ -1,0 +1,16 @@
+Ticker,Sector,V6_Score,Mom_12m_pct,Accruals_pct,Delta_ROA_pct,Vol_63d_pct,Form4_90d,EPS_Surprise_pct,Target_Weight_pct
+V,Financials,1.576,18.87,0.24,18.86,22.75,26,1.14,7.79
+VRSN,Information Technology,1.46,31.0,33.39,1.45,20.73,27,-2.73,8.55
+MA,Financials,1.364,13.06,14.52,0.0,23.37,10,2.69,7.59
+DGX,Health Care,1.231,54.26,6.82,-4.3,19.37,20,4.36,9.15
+CBOE,Financials,1.128,43.35,16.44,-8.01,35.38,7,5.72,5.01
+VEEV,Health Care,1.073,22.01,13.79,0.32,30.33,17,2.4,5.84
+KO,Consumer Staples,1.053,42.43,7.84,-8.79,17.54,8,3.3,10.0
+MPC,Energy,1.006,116.52,14.37,2.44,43.0,7,3.56,4.12
+VLO,Energy,1.006,100.69,10.41,6.0,43.28,1,12.55,4.1
+AAPL,Information Technology,0.976,30.45,3.19,21.57,22.12,28,5.8,8.02
+GILD,Health Care,0.956,44.98,16.97,-9.69,29.67,20,16.23,5.98
+SN,Consumer Discretionary,0.954,101.58,-3.67,,40.88,10,23.33,4.34
+MSI,Information Technology,0.935,41.25,5.06,-8.69,18.57,24,5.75,9.55
+PSX,Energy,0.932,88.31,7.75,0.56,34.88,7,19.39,5.08
+HAS,Consumer Discretionary,0.875,41.85,8.01,11.97,37.14,9,56.61,4.77
