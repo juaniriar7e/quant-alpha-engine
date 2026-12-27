@@ -1,0 +1,84 @@
+{
+  "as_of_date": "2026-12-24",
+  "generated_at": "2026-12-27T18:50:31.987386Z",
+  "portfolio_value_usd": 10000.0,
+  "regime_label": "RISK_ON",
+  "vix_level": 15.68,
+  "yield_curve_10y2y": 0.19,
+  "realized_portfolio_vol_est": 0.0942,
+  "cash_proxy_weight": 0.2987,
+  "orders": [
+    {
+      "ticker": "SHY",
+      "action": "SELL",
+      "target_weight": 0.2987,
+      "current_weight": 1.0,
+      "delta_weight": -0.7013,
+      "target_notional_usd": 2987.0,
+      "delta_notional_usd": -7013.0,
+      "est_shares": 86.4415,
+      "last_close": 81.13,
+      "reason": "Defensive Cash/T-Bill allocation (RISK_ON)"
+    },
+    {
+      "ticker": "SPY",
+      "action": "BUY",
+      "target_weight": 0.2013,
+      "current_weight": 0.0,
+      "delta_weight": 0.2013,
+      "target_notional_usd": 2013.0,
+      "delta_notional_usd": 2013.0,
+      "est_shares": 2.7194,
+      "last_close": 740.23,
+      "reason": "Top-4 risk-adjusted momentum (score=0.09), above 200d SMA"
+    },
+    {
+      "ticker": "XLP",
+      "action": "BUY",
+      "target_weight": 0.1748,
+      "current_weight": 0.0,
+      "delta_weight": 0.1748,
+      "target_notional_usd": 1748.0,
+      "delta_notional_usd": 1748.0,
+      "est_shares": 19.6382,
+      "last_close": 89.01,
+      "reason": "Top-4 risk-adjusted momentum (score=0.71), above 200d SMA"
+    },
+    {
+      "ticker": "XLF",
+      "action": "BUY",
+      "target_weight": 0.1193,
+      "current_weight": 0.0,
+      "delta_weight": 0.1193,
+      "target_notional_usd": 1193.0,
+      "delta_notional_usd": 1193.0,
+      "est_shares": 21.2656,
+      "last_close": 56.1,
+      "reason": "Top-4 risk-adjusted momentum (score=0.19), above 200d SMA"
+    },
+    {
+      "ticker": "XLV",
+      "action": "BUY",
+      "target_weight": 0.1093,
+      "current_weight": 0.0,
+      "delta_weight": 0.1093,
+      "target_notional_usd": 1093.0,
+      "delta_notional_usd": 1093.0,
+      "est_shares": 6.0227,
+      "last_close": 181.48,
+      "reason": "Top-4 risk-adjusted momentum (score=0.76), above 200d SMA"
+    },
+    {
+      "ticker": "XLE",
+      "action": "BUY",
+      "target_weight": 0.0965,
+      "current_weight": 0.0,
+      "delta_weight": 0.0965,
+      "target_notional_usd": 965.0,
+      "delta_notional_usd": 965.0,
+      "est_shares": 15.5445,
+      "last_close": 62.08,
+      "reason": "Top-4 risk-adjusted momentum (score=0.80), above 200d SMA"
+    }
+  ]
+}

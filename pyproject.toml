@@ -1,0 +1,35 @@
+[project]
+name = "quant-alpha-engine"
+version = "0.1.0"
+description = "Add your description here"
+authors = [
+    { name = "Juan Pablo", email = "juan.iriarte1304@gmail.com" }
+]
+requires-python = ">=3.13"
+dependencies = [
+    "duckdb>=2.0.1",
+    "httpx>=0.29.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "polars>=2.2.0",
+    "pydantic>=2.14.4",
+    "pytest>=9.2.0",
+    "scikit-learn>=1.10.0",
+    "scipy>=1.18.1",
+    "streamlit>=1.69.0",
+    "yfinance>=1.9.0",
+]
+
+[project.scripts]
+quant-alpha-engine = "quant_engine.pipeline:main"
+
+[tool.uv.build-backend]
+module-name = "quant_engine"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"

@@ -1,0 +1,69 @@
+# Quant Alpha Engine V4 — Institutional Zero-Lookahead Research & Paper Trading
+
+An auditable, strictly unlevered, zero-lookahead multi-asset quantitative trading engine combining:
+
+- **Phase A (`AlphaEngine V4` — Survivorship-Bias-Free ETFs):** Core-Satellite allocation (`50%` inverse-63d-vol Growth Core `SPY`/`QQQ`/`GLD`, `50%` **HRP + Ledoit-Wolf** momentum Satellite Sleeve), hysteresis rank buffer (`rank_buffer=2`), `±2%` no-trade band, regime-adaptive volatility targeting (`14%` in `RISK_ON`, `10%` in `CAUTIOUS`), dynamic `IEF`/`SHY` safe harbor, FRED VIX stress brake (`VIX >= 30`), and daily risk circuit breaker (`VIX >= 35`, 20d vol `>= 2.5x`, or 60d drawdown `<= -12%`, 21-day cooldown).
+- **Phase B (`EqualWeight_4Factor` — SEC EDGAR Point-in-Time Equities):** 4 orthogonal factors (`momentum_z`, `quality_z` from official SEC XBRL `filed_date <= t`, `value_z`, `low_vol_z`) with HRP sizing and dynamic `IEF`/`SHY` safe harbor. Under the **Iron Rule**, `EqualWeight_4Factor` beat `Purged_Ridge_ML` (21-day embargo) on OOS Sharpe (`0.84` vs `0.76`) and is selected for the **V4 Combined 60/40 Portfolio**.
+- **Execution Safety (`alpaca_paper.py`):** Hardcoded `https://paper-api.alpaca.markets` (live trading URLs raise `RuntimeError`), no-short guard (never sells unheld symbols; clamps sells to `<= current_market_value`), `SELL`-first execution order, `--dry-run` default, and DuckDB TCA slippage ledger (`paper_fills_tca`).
+
+---
+
+## Arquitectura (Español / English)
+
+1. **Datos Point-in-Time (`data/quant_market.duckdb`):** Precios ajustados (`yfinance`), macro (`FRED`: `VIXCLS`, `T10Y2Y`, `DFF`) y fundamentales oficiales de la **SEC EDGAR** indexados estrictamente por `filed_date` (nunca `period_end`).
+2. **Motor de Señales (`signals.py`, `optimizer.py`, `ml_alpha.py`):** Todas las funciones hacen slice duro `[:as_of_date]` — cero look-ahead bias verificado con pruebas unitarias bit-a-bit.
+3. **Ejecución Segura (`alpaca_paper.py`):** Solo cuenta **Paper** de Alpaca. Bloquea cualquier URL live y nunca permite ventas en corto accidentales.
+4. **Panel Visual (`dashboard.py`):** Control Tower de solo lectura en Streamlit para auditar backtests, señales, órdenes, TCA y stress tests.
+
+---
+
+## Quick Start — Copy-Paste Commands
+
+### 1. Refresh Market, FRED & SEC EDGAR Data
+```bash
+uv run python -m quant_engine.data
+uv run python -m quant_engine.edgar_client
+```
+
+### 2. Run Full V4 Backtest & Final Tearsheets
+```bash
+uv run python -m quant_engine.pipeline
+uv run python -m quant_engine.ml_alpha
+```
+Outputs are saved in `output/`:
+- `output/v4_final_tearsheet.md` & `output/v4_final_equity_curve.png`
+- `output/monthly_order_sheet.md` & `output/monthly_order_sheet.json`
+
+### 3. Run 4-Part Institutional Stress Tests
+```bash
+uv run python -m quant_engine.stress_suite
+```
+Generates `output/stress_test_report.md` (Timing Luck, Tx Cost Stress, Survivorship Bias, and 1,000-path Block-Bootstrap Monte Carlo).
+
+### 4. Alpaca Paper Trading (Dry-Run / Execute / TCA Sync)
+Load credentials safely (never printed):
+```bash
+set -a && source ~/.config/alpaca/paper.env && set +a
+```
+- **Preview orders (safe dry-run, default):**
+  ```bash
+  uv run python -m quant_engine.alpaca_paper --mode combined --dry-run
+  ```
+- **Submit orders to Alpaca Paper (`paper-api.alpaca.markets` only):**
+  ```bash
+  uv run python -m quant_engine.alpaca_paper --mode combined --execute
+  ```
+- **Sync filled paper orders into DuckDB TCA ledger (`paper_fills_tca`):**
+  ```bash
+  uv run python -m quant_engine.alpaca_paper --sync-tca
+  ```
+
+### 5. Launch Visual Dashboard (Control Tower)
+```bash
+uv run streamlit run src/quant_engine/dashboard.py
+```
+
+### 6. Run Anti-Leakage & Safety Test Suite
+```bash
+uv run pytest -v
+```
