@@ -14,6 +14,8 @@ import json
 import time
 import urllib.request
 from collections import defaultdict
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -24,7 +26,9 @@ import yfinance as yf
 
 from quant_engine.storage import DEFAULT_DB_PATH, _connect
 
-EQUITY_UNIVERSE: tuple[str, ...] = (
+# Today's hand-picked large caps. Only used to measure how much choosing winners in hindsight inflates a backtest: the
+# strategies use `sp500_history.v4_universe_as_of`, the largest companies on each date.
+HINDSIGHT_UNIVERSE: tuple[str, ...] = (
     "AAPL",
     "MSFT",
     "NVDA",
@@ -120,8 +124,8 @@ def _extract_us_gaap_series(
                 continue
             rows.append(
                 {
-                    "period_end": pd.to_datetime(end),
-                    "filed_date": pd.to_datetime(filed),
+                    "period_end": end,
+                    "filed_date": filed,
                     "form": form,
                     "val": float(val),
                     "tag": tag,
@@ -130,6 +134,8 @@ def _extract_us_gaap_series(
     if not rows:
         return pd.DataFrame(columns=["period_end", "filed_date", "form", "val"])
     df = pd.DataFrame(rows)
+    for col in ("period_end", "filed_date"):
+        df[col] = pd.to_datetime(df[col], format="%Y-%m-%d")
     df = df.sort_values(["filed_date", "period_end"], kind="stable").drop_duplicates(
         subset=["period_end", "filed_date", "form"], keep="first"
     )
@@ -276,29 +282,26 @@ def parse_company_fundamentals(ticker: str, facts: dict[str, Any]) -> pd.DataFra
     return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
 
 
-def fetch_and_save_sec_fundamentals(
-    tickers: tuple[str, ...] = EQUITY_UNIVERSE,
-    db_path: Path = DEFAULT_DB_PATH,
-) -> int:
+def fetch_and_save_sec_fundamentals(tickers: Sequence[str], db_path: Path = DEFAULT_DB_PATH) -> int:
     """Download SEC EDGAR companyfacts for `tickers` and save to DuckDB."""
     print(f"[EDGAR] Fetching ticker->CIK mapping from {SEC_TICKERS_URL}...")
     cik_map = fetch_ticker_to_cik()
-    frames: list[pd.DataFrame] = []
 
-    for ticker in tickers:
-        cik = cik_map.get(ticker)
+    def fetch(ticker: str) -> pd.DataFrame | None:
+        cik = cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
         if cik is None:
             print(f"[EDGAR] Warning: CIK not found for {ticker}, skipping.")
-            continue
-        url = SEC_FACTS_URL_TMPL.format(cik=cik)
+            return None
         try:
-            facts = _http_get_json(url)
-            df = parse_company_fundamentals(ticker, facts)
-            frames.append(df)
-            print(f"[EDGAR] {ticker} (CIK {cik:010d}): {len(df)} filing rows")
+            return parse_company_fundamentals(ticker, _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik)))
         except Exception as exc:
-            print(f"[EDGAR] Error fetching {ticker} ({url}): {exc}")
-        time.sleep(0.15)
+            print(f"[EDGAR] Error fetching {ticker} (CIK {cik:010d}): {exc}")
+            return None
+        finally:
+            time.sleep(0.3)  # with 4 downloads at a time, stays under the SEC limit of 10 requests per second
+
+    with ThreadPoolExecutor(4) as pool:
+        frames = [df for df in pool.map(fetch, tickers) if df is not None]
 
     if not frames:
         raise RuntimeError("No SEC EDGAR fundamentals fetched.")
@@ -331,12 +334,12 @@ def fetch_and_save_sec_fundamentals(
 
 
 def fetch_and_save_equity_prices(
-    tickers: tuple[str, ...] = EQUITY_UNIVERSE,
+    tickers: Sequence[str],
     start: str = "2010-01-01",
     end: str | None = None,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> int:
-    """Download split/dividend-adjusted daily prices for EQUITY_UNIVERSE and save to DuckDB."""
+    """Download split/dividend-adjusted daily prices for `tickers` and save to DuckDB."""
     print(f"[PRICES] Downloading {len(tickers)} equities ({start} -> {end or 'today'}) via yfinance...")
     raw = yf.download(
         list(tickers),
@@ -421,12 +424,3 @@ def load_equity_prices_wide(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
         con.close()
     df["trade_date"] = pd.to_datetime(df["trade_date"])
     return df.pivot(index="trade_date", columns="ticker", values="adj_close").sort_index().ffill()
-
-
-def main() -> None:
-    fetch_and_save_sec_fundamentals()
-    fetch_and_save_equity_prices()
-
-
-if __name__ == "__main__":
-    main()

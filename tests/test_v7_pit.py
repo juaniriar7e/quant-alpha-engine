@@ -63,15 +63,15 @@ def test_every_member_has_a_company_row_and_prices(members: pd.DataFrame, compan
 
 def test_old_snapshot_is_flagged(members: pd.DataFrame) -> None:
     last = members["snapshot_date"].max()
-    assert not history.snapshot_is_old(last + pd.Timedelta(days=100))
-    assert history.snapshot_is_old(last + pd.Timedelta(days=130))
+    assert not history.snapshot_is_old(last + pd.Timedelta(days=160))
+    assert history.snapshot_is_old(last + pd.Timedelta(days=175))
 
 
 def test_app_tables_take_precedence_and_predecessors_fill_the_past(monkeypatch: pytest.MonkeyPatch) -> None:
     ref = history._read_parquet("sp500_fundamentals.parquet")
     disney = ref[ref["ticker"] == "DIS"]
     current = disney[disney["filed_date"] >= pd.Timestamp("2019-05-01")].assign(roa=0.123)
-    monkeypatch.setattr(history, "load_sp500_fundamentals", lambda _db: current.copy())
+    monkeypatch.setattr(history, "load_sp500_fundamentals", lambda _db, include_departed: current.copy())
     out = history.load_history_fundamentals()
     out = out[out["ticker"] == "DIS"]
     assert (out.loc[out["filed_date"] >= "2019-05-01", "roa"].dropna() == 0.123).all()

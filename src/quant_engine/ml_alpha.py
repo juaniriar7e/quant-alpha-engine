@@ -1,7 +1,7 @@
 """Upgrade 3: 4-Factor Orthogonal Alpha + Purged Walk-Forward Ridge ML Ranker.
 
-Uses the 20-stock DuckDB universe (plus fallen ex-giants if persisted), computes 4 strictly
-point-in-time Z-scored factors:
+The universe on each date is the 20 largest S&P 500 companies in the index holdings known by then, so no stock is
+chosen in hindsight. Computes 4 strictly point-in-time Z-scored factors:
   1. momentum_z (blended 3m/6m/12-1m risk-adjusted return)
   2. quality_z  (SEC EDGAR filed_date <= t: operating_margin, roa, equity_ratio)
   3. value_z    (mean-reversion value proxy: -1 * 252d cumulative return, since XBRL lacks mkt cap)
@@ -25,14 +25,18 @@ import pandas as pd
 from sklearn.linear_model import Ridge
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics, run_backtest
-from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE, load_equity_prices_wide, load_fundamentals
+from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE, load_equity_prices_wide
 from quant_engine.optimizer import hrp_weights
 from quant_engine.phase_b import get_latest_fundamentals_as_of
 from quant_engine.schemas import SAFE_ASSET, StrategyConfig
+from quant_engine.sp500_history import V4_UNIVERSE_SIZE, load_largest_companies, load_v4_fundamentals, v4_universe_as_of
 from quant_engine.storage import load_macro_wide, load_prices_wide
 
 OUTPUT_DIR = Path("output")
 FACTOR_COLS = ("momentum_z", "quality_z", "value_z", "low_vol_z")
+# Newly listed companies need a year of prices before they can be scored.
+MIN_SCORED = 17
+UNIVERSE_LINE = f"- **Stock Universe:** the `{V4_UNIVERSE_SIZE}` largest S&P 500 companies on each date (no survivorship bias)"
 
 
 def _zscore_clip(series: pd.Series, clip: float = 3.0) -> pd.Series:
@@ -226,7 +230,8 @@ def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     etf_px = load_prices_wide()
     eq_px = load_equity_prices_wide()
-    fund_df = load_fundamentals()
+    fund_df = load_v4_fundamentals()
+    largest = load_largest_companies()
     macro_wide = load_macro_wide()
 
     res_v4 = run_backtest(etf_px, macro_wide, cfg=StrategyConfig())
@@ -239,7 +244,8 @@ def main() -> None:
     for dt in month_ends:
         if dt < eval_dates[0] - pd.Timedelta(days=400):
             continue
-        f_df = compute_four_factors_as_of(eq_px, fund_df, dt)
+        universe = v4_universe_as_of(largest, dt)
+        f_df = compute_four_factors_as_of(eq_px[eq_px.columns.intersection(universe)], fund_df, dt)
         if f_df.empty:
             continue
         pos = trading_dates.get_loc(dt)
@@ -255,6 +261,9 @@ def main() -> None:
         panel_rows.append(f_df.reset_index(drop=True))
 
     panel_df = pd.concat(panel_rows, ignore_index=True)
+    scored = panel_df[panel_df["date"] >= eval_dates[0]].groupby("date").size()
+    if scored.min() < MIN_SCORED:
+        raise RuntimeError(f"Only {scored.min()} of {V4_UNIVERSE_SIZE} V4 stocks have data in some month; refresh the inputs.")
 
     eq_4f = _run_stock_sleeve("equal_weight", panel_df, eq_px, etf_px, macro_wide, eval_dates, trading_dates)
     ml_4f = _run_stock_sleeve("ridge_ml", panel_df, eq_px, etf_px, macro_wide, eval_dates, trading_dates)
@@ -299,6 +308,7 @@ def main() -> None:
         f"- **Evaluation Window:** `{eval_dates[0].date()}` to `{eval_dates[-1].date()}`",
         f"- **Iron Rule Winner (Stock Sleeve):** `{winner_name}` (selected strictly on OOS Sharpe)",
         f"- **V4 ETF Circuit Breaker Triggers:** `{res_v4.circuit_breaker_triggers}`",
+        UNIVERSE_LINE,
         FUNDAMENTALS_BASIS_LINE,
         "",
         "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",

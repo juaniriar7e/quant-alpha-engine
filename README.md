@@ -3,7 +3,7 @@
 An auditable, strictly unlevered, zero-lookahead multi-asset quantitative trading engine combining:
 
 - **Phase A (`AlphaEngine V4` — Survivorship-Bias-Free ETFs):** Core-Satellite allocation (`50%` inverse-63d-vol Growth Core `SPY`/`QQQ`/`GLD`, `50%` **HRP + Ledoit-Wolf** momentum Satellite Sleeve), hysteresis rank buffer (`rank_buffer=2`), `±2%` no-trade band, regime-adaptive volatility targeting (`14%` in `RISK_ON`, `10%` in `CAUTIOUS`), dynamic `IEF`/`SHY` safe harbor, FRED VIX stress brake (`VIX >= 30`), and daily risk circuit breaker (`VIX >= 35`, 20d vol `>= 2.5x`, or 60d drawdown `<= -12%`, 21-day cooldown).
-- **Phase B (`EqualWeight_4Factor` — SEC EDGAR Point-in-Time Equities):** 4 orthogonal factors (`momentum_z`, `quality_z` from official SEC XBRL `filed_date <= t`, `value_z`, `low_vol_z`) with HRP sizing and dynamic `IEF`/`SHY` safe harbor. Under the **Iron Rule**, `EqualWeight_4Factor` beat `Purged_Ridge_ML` (21-day embargo) on OOS Sharpe (`0.78` vs `0.73`) and is selected for the **V4 Combined 60/40 Portfolio**.
+- **Phase B (`EqualWeight_4Factor` — SEC EDGAR Point-in-Time Equities):** the 20 largest S&P 500 companies on each date (from the index holdings filed with the SEC, so no stock is chosen in hindsight), ranked by 4 orthogonal factors (`momentum_z`, `quality_z` from official SEC XBRL `filed_date <= t`, `value_z`, `low_vol_z`) with HRP sizing and dynamic `IEF`/`SHY` safe harbor. Under the **Iron Rule**, `EqualWeight_4Factor` beat `Purged_Ridge_ML` (21-day embargo) on OOS Sharpe (`0.68` vs `0.67`) and is selected for the **V4 Combined 60/40 Portfolio**. Result 2011-2026: `8.82%` a year, Sharpe `0.74`, below a plain 60/40 (`9.16%`, `0.81`). With 20 stocks picked today it showed `9.40%` and `0.79`: that gap was survivorship bias.
 - **Execution Safety (`alpaca_paper.py`):** Hardcoded `https://paper-api.alpaca.markets` (live trading URLs raise `RuntimeError`), no-short guard (never sells unheld symbols; clamps sells to `<= current_market_value`), `SELL`-first execution order, `--dry-run` default, and DuckDB TCA slippage ledger (`paper_fills_tca`).
 
 ---
@@ -22,7 +22,7 @@ An auditable, strictly unlevered, zero-lookahead multi-asset quantitative tradin
 ### 1. Refresh Market, FRED & SEC EDGAR Data
 ```bash
 uv run python -m quant_engine.data
-uv run python -m quant_engine.edgar_client
+uv run python -m quant_engine.bootstrap
 ```
 SEC ratios are stored in `sec_edgar_fundamentals_ttm` and `sec_edgar_fundamentals_sp500_ttm`. The older tables without the `_ttm` suffix mix quarterly and annual figures and are no longer read.
 
@@ -75,6 +75,8 @@ DASHBOARD_PASSWORD = "a-long-random-password"
 uv run python -m quant_engine.sp500_v7_pit
 ```
 V7 usa las empresas que estaban en el índice en cada fecha, incluidas las que luego salieron o quebraron (ver [`reference/README.md`](src/quant_engine/reference/README.md)). Requiere los datos de **Refresh V7**.
+
+**La lista del índice se actualiza sola.** Al abrir el panel (una vez al día) y al pulsar Refresh V7, `index_update.py` busca en la SEC la última cartera trimestral del ETF SPY, añade las empresas nuevas, sigue los cambios de ticker y conserva los precios de las que salieron. La SEC publica cada lista unos 60 días después de cerrar el trimestre, así que puede tener hasta unos cinco meses de retraso.
 
 | 2017-2026 | CAGR | Sharpe | Max Drawdown |
 | :--- | :---: | :---: | :---: |

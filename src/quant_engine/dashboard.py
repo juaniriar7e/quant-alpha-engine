@@ -51,7 +51,8 @@ from quant_engine.alpaca_paper import (
 )
 from quant_engine.bootstrap import ensure_market_data, ensure_v4_inputs, ensure_v6_inputs, ensure_v7_inputs
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
-from quant_engine.sp500_history import snapshot_is_old
+from quant_engine.index_update import ensure_index_members
+from quant_engine.sp500_history import load_members, snapshot_is_old
 from quant_engine.sp500_v6_level1 import macro_brake_status
 from quant_engine.storage import DEFAULT_DB_PATH
 
@@ -65,11 +66,27 @@ V6_BIAS_NOTE = (
 )
 
 
+def _render_index_status(report: Path) -> None:
+    """Check once a day whether the SEC published a newer list of index members."""
+    with st.spinner("Checking for a newer list of index members..."):
+        error = ensure_index_members()
+    latest = load_members()["snapshot_date"].max().date()
+    if snapshot_is_old():
+        st.warning(
+            f"The list of index members is from {latest} and could not be updated"
+            f"{f' ({error})' if error else ''}, so recent index changes are missing."
+        )
+    else:
+        st.caption(f"Index members as of {latest}. The app checks the SEC for a newer list once a day.")
+    if report.exists() and f"Snapshot:** `{latest}`" not in report.read_text():
+        st.info("These results use an older list of index members. Press Refresh V7 to update them.")
+
+
 def _render_v7() -> None:
     st.subheader("S&P 500 V7 — Momentum + Quality on the Real Historical Index")
     st.caption("Research only: the Alpaca buttons in the sidebar trade V4, not this portfolio.")
     if st.button("Refresh V7"):
-        with st.spinner("Updating prices and SEC data, then running V7 and 200 random portfolios. Takes minutes..."):
+        with st.spinner("Updating the index list, prices and SEC data, then running V7. The first time takes minutes..."):
             try:
                 from quant_engine.sp500_v7_pit import main as run_v7
 
@@ -79,12 +96,8 @@ def _render_v7() -> None:
             except Exception as exc:
                 st.error(f"V7 refresh failed: {exc}")
 
-    if snapshot_is_old():
-        st.warning(
-            "The list of index members is more than 120 days old, so recent index changes are missing. "
-            "It has to be rebuilt from the latest SEC filings (see `reference/README.md`)."
-        )
     report, portfolio, growth = (OUTPUT_DIR / f for f in ("v7_tearsheet.md", "v7_portfolio.csv", "v7_growth.csv"))
+    _render_index_status(report)
     if not (report.exists() and portfolio.exists() and growth.exists()):
         st.info("No V7 results yet. Press Refresh V7.")
         return

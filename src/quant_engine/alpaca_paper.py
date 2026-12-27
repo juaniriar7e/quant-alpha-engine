@@ -22,11 +22,12 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from quant_engine.edgar_client import load_equity_prices_wide, load_fundamentals
+from quant_engine.edgar_client import load_equity_prices_wide
 from quant_engine.ml_alpha import FACTOR_COLS, compute_four_factors_as_of
 from quant_engine.optimizer import hrp_weights
 from quant_engine.schemas import SAFE_ASSET, StrategyConfig
 from quant_engine.signals import compute_target_weights_as_of
+from quant_engine.sp500_history import load_largest_companies, load_v4_fundamentals, v4_universe_as_of
 from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide, missing_tables
 
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
@@ -60,6 +61,15 @@ def _alpaca_headers() -> dict[str, str]:
     }
 
 
+def _alpaca_symbol(ticker: str) -> str:
+    """Share classes: BRK-B in our data (Yahoo style) is BRK.B at Alpaca."""
+    return ticker.replace("-", ".")
+
+
+def _app_symbol(symbol: str) -> str:
+    return symbol.upper().replace(".", "-")
+
+
 def _alpaca_request(method: str, path: str, base_url: str = PAPER_BASE_URL, body: dict[str, Any] | None = None) -> Any:
     _assert_paper_url(base_url)
     data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -85,7 +95,7 @@ def fetch_alpaca_account_and_positions(
     mkt_vals: dict[str, float] = {}
     weights: dict[str, float] = {}
     for pos in positions:
-        sym = str(pos["symbol"]).upper()
+        sym = _app_symbol(pos["symbol"])
         mv = max(0.0, float(pos.get("market_value", 0.0)))
         mkt_vals[sym] = mv
         weights[sym] = (mv / equity_usd) if equity_usd > 0 else 0.0
@@ -210,7 +220,7 @@ def submit_paper_rebalance(
     results: list[dict[str, Any]] = []
     for o in raw_orders:
         payload = {
-            "symbol": o["symbol"],
+            "symbol": _alpaca_symbol(o["symbol"]),
             "side": o["side"],
             "type": o.get("type", "market"),
             "time_in_force": o.get("time_in_force", "day"),
@@ -326,7 +336,7 @@ def sync_tca_from_alpaca(
             no_reference += 1
             continue
         log_tca_fill(
-            ticker=str(o["symbol"]).upper(),
+            ticker=_app_symbol(o["symbol"]),
             side=str(o["side"]).upper(),
             expected_price=expected,
             fill_price=float(fill_px),
@@ -353,8 +363,8 @@ def compute_v4_target_weights(mode: str = "combined") -> tuple[str, dict[str, fl
 
     # 40% EqualWeight 4-Factor stock sleeve (Iron Rule winner)
     eq_px = load_equity_prices_wide()
-    fund_df = load_fundamentals()
-    f_df = compute_four_factors_as_of(eq_px, fund_df, as_of)
+    universe = v4_universe_as_of(load_largest_companies(), as_of)
+    f_df = compute_four_factors_as_of(eq_px[eq_px.columns.intersection(universe)], load_v4_fundamentals(), as_of)
     stock_w: dict[str, float] = {}
     if not f_df.empty:
         scores = f_df[list(FACTOR_COLS)].mean(axis=1)

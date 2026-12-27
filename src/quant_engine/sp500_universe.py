@@ -50,6 +50,7 @@ def fetch_sp500_plus_global_constituents() -> pd.DataFrame:
         {
             "ticker": df[sym_col].astype(str).str.strip().str.upper().str.replace(".", "-", regex=False),
             "sector": df[sec_col].astype(str).str.strip(),
+            "name": df["Security"].astype(str).str.strip() if "Security" in df.columns else "",
         }
     )
     extra = pd.DataFrame(GLOBAL_OPPORTUNITIES, columns=["ticker", "sector"])

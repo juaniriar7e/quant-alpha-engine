@@ -171,16 +171,21 @@ def test_v4_inputs_download_only_what_is_missing(tmp_path: Path, monkeypatch: py
     db = tmp_path / "q.duckdb"
     calls: list[str] = []
 
-    def loader(name: str, *tables: str):
-        def run(db_path: Path) -> None:
+    def market(db_path: Path) -> None:
+        calls.append("market")
+        with duckdb.connect(str(db_path)) as con:
+            for t in bootstrap.MARKET_TABLES:
+                con.execute(f"CREATE OR REPLACE TABLE {t} AS SELECT 1 AS x")
+
+    def loader(name: str, table: str):
+        def run(tickers: list[str], db_path: Path) -> None:
             calls.append(name)
             with duckdb.connect(str(db_path)) as con:
-                for t in tables:
-                    con.execute(f"CREATE OR REPLACE TABLE {t} AS SELECT 1 AS x")
+                con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT unnest(?) AS ticker", [tickers])
 
         return run
 
-    monkeypatch.setattr(bootstrap, "ingest_all_market_data", loader("market", *bootstrap.MARKET_TABLES))
+    monkeypatch.setattr(bootstrap, "ingest_all_market_data", market)
     monkeypatch.setattr(bootstrap.edgar_client, "fetch_and_save_sec_fundamentals", loader("sec", FUNDAMENTALS_TABLE))
     monkeypatch.setattr(bootstrap.edgar_client, "fetch_and_save_equity_prices", loader("px", "equity_prices_daily"))
     bootstrap.ensure_v4_inputs(db)
@@ -189,6 +194,11 @@ def test_v4_inputs_download_only_what_is_missing(tmp_path: Path, monkeypatch: py
     assert calls == ["market", "sec", "px"]
     bootstrap.ensure_v4_inputs(db, refresh=True)
     assert calls == ["market", "sec", "px"] * 2
+    # A database from before the point-in-time universe lacks companies that are no longer among the largest.
+    with duckdb.connect(str(db)) as con:
+        con.execute("DELETE FROM equity_prices_daily WHERE ticker = 'GE'")
+    bootstrap.ensure_v4_inputs(db)
+    assert calls == ["market", "sec", "px"] * 2 + ["px"]
 
 
 def test_sp500_ingest_resumes_and_refetches_old_filers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
