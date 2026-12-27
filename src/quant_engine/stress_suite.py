@@ -23,6 +23,7 @@ from quant_engine.edgar_client import (
     _http_get_json,
     fetch_ticker_to_cik,
     load_equity_prices_wide,
+    FUNDAMENTALS_BASIS_LINE,
     load_fundamentals,
     parse_company_fundamentals,
 )
@@ -123,7 +124,6 @@ def _fetch_fallen_giants_data() -> tuple[pd.DataFrame, pd.DataFrame]:
     raw = yf.download(
         list(FALLEN_GIANTS),
         start="2010-01-01",
-        end="2026-12-31",
         auto_adjust=True,
         progress=False,
         threads=True,
@@ -246,6 +246,8 @@ def main() -> None:
 
     lines: list[str] = [
         "# Institutional 4-Part Stress & Robustness Report",
+        "",
+        FUNDAMENTALS_BASIS_LINE,
         "",
         "## Test 1 — Timing Luck Test (Phase A ETF V3)",
         "",

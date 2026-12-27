@@ -1,8 +1,9 @@
 """Full S&P 500 + Global ADRs Point-in-Time SEC EDGAR Fundamental Ingester.
 
 Extracts strictly point-in-time `10-K` and `10-Q` USD facts indexed by `filed_date`
-(NEVER `period_end`!) into DuckDB table `sec_edgar_fundamentals_sp500`.
-Resumable: skips tickers already present in the table.
+(NEVER `period_end`!) into DuckDB table `sec_edgar_fundamentals_sp500_ttm`.
+Income, revenue and cash-flow facts are trailing twelve months (see `edgar_client`).
+Resumable: skips tickers whose latest filing is recent, and re-fetches the ones due for a new filing.
 """
 
 from __future__ import annotations
@@ -14,8 +15,11 @@ from typing import Any
 import pandas as pd
 
 from quant_engine.edgar_client import (
+    EQUITY_TAGS,
+    NET_INCOME_TAGS,
     REVENUE_TAGS,
     SEC_FACTS_URL_TMPL,
+    _extract_ttm_series,
     _extract_us_gaap_series,
     _http_get_json,
     fetch_ticker_to_cik,
@@ -23,22 +27,28 @@ from quant_engine.edgar_client import (
 from quant_engine.sp500_universe import load_sp500_constituents
 from quant_engine.storage import DEFAULT_DB_PATH, _connect
 
-OCF_TAGS: tuple[str, ...] = ("NetCashProvidedByUsedInOperatingActivities",)
+SP500_FUNDAMENTALS_TABLE = "sec_edgar_fundamentals_sp500_ttm"
+# Companies file every quarter, so an older latest filing means a newer one should be available.
+REFETCH_AFTER_DAYS = 95
+OCF_TAGS: tuple[str, ...] = (
+    "NetCashProvidedByUsedInOperatingActivities",
+    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+)
 
 
 def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
-    rev = _extract_us_gaap_series(facts, REVENUE_TAGS).rename(columns={"val": "revenues"})
-    op_inc = _extract_us_gaap_series(facts, ("OperatingIncomeLoss",)).rename(
+    rev = _extract_ttm_series(facts, REVENUE_TAGS).rename(columns={"val": "revenues"})
+    op_inc = _extract_ttm_series(facts, ("OperatingIncomeLoss",)).rename(
         columns={"val": "operating_income"}
     )
-    net_inc = _extract_us_gaap_series(facts, ("NetIncomeLoss",)).rename(
+    net_inc = _extract_ttm_series(facts, NET_INCOME_TAGS).rename(
         columns={"val": "net_income"}
     )
     assets = _extract_us_gaap_series(facts, ("Assets",)).rename(columns={"val": "assets"})
-    equity = _extract_us_gaap_series(facts, ("StockholdersEquity",)).rename(
+    equity = _extract_us_gaap_series(facts, EQUITY_TAGS).rename(
         columns={"val": "equity"}
     )
-    ocf = _extract_us_gaap_series(facts, OCF_TAGS).rename(columns={"val": "ocf"})
+    ocf = _extract_ttm_series(facts, OCF_TAGS).rename(columns={"val": "ocf"})
 
     if assets.empty:
         return pd.DataFrame()
@@ -50,9 +60,10 @@ def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
     m = m.merge(ocf, on=["period_end", "filed_date", "form"], how="outer")
 
     m["operating_margin"] = (m["operating_income"] / m["revenues"].where(m["revenues"] > 0)).clip(-0.5, 0.8)
-    m["roa"] = (m["net_income"] / m["assets"].where(m["assets"] > 0)).clip(-0.3, 0.5)
+    # TTM ratios of asset-light companies can exceed 50% (e.g. VRSN, NVDA)
+    m["roa"] = (m["net_income"] / m["assets"].where(m["assets"] > 0)).clip(-1.0, 1.0)
     m["equity_ratio"] = (m["equity"] / m["assets"].where(m["assets"] > 0)).clip(-0.2, 1.0)
-    m["ocf_to_assets"] = (m["ocf"] / m["assets"].where(m["assets"] > 0)).clip(-0.3, 0.5)
+    m["ocf_to_assets"] = (m["ocf"] / m["assets"].where(m["assets"] > 0)).clip(-1.0, 1.0)
 
     m["ticker"] = ticker
     out = m[
@@ -73,8 +84,8 @@ def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
 
 def _ensure_table(con: Any) -> None:
     con.execute(
-        """
-        CREATE TABLE IF NOT EXISTS sec_edgar_fundamentals_sp500 (
+        f"""
+        CREATE TABLE IF NOT EXISTS {SP500_FUNDAMENTALS_TABLE} (
             ticker VARCHAR,
             filed_date DATE,
             period_end DATE,
@@ -97,7 +108,12 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
         _ensure_table(con)
         existing = {
             row[0]
-            for row in con.execute("SELECT DISTINCT ticker FROM sec_edgar_fundamentals_sp500").fetchall()
+            for row in con.execute(
+                f"""
+                SELECT ticker FROM {SP500_FUNDAMENTALS_TABLE}
+                GROUP BY ticker HAVING MAX(filed_date) >= current_date - {REFETCH_AFTER_DAYS}
+                """
+            ).fetchall()
         }
     finally:
         con.close()
@@ -129,8 +145,11 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
                 try:
                     con.register("_tmp_s5_fund", chunk_df)
                     con.execute(
-                        """
-                        INSERT INTO sec_edgar_fundamentals_sp500
+                        f"DELETE FROM {SP500_FUNDAMENTALS_TABLE} WHERE ticker IN (SELECT ticker FROM _tmp_s5_fund)"
+                    )
+                    con.execute(
+                        f"""
+                        INSERT INTO {SP500_FUNDAMENTALS_TABLE}
                         SELECT
                             CAST(ticker AS VARCHAR),
                             CAST(filed_date AS DATE),
@@ -152,9 +171,9 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
     con = _connect(db_path)
     try:
         n_companies = int(
-            con.execute("SELECT COUNT(DISTINCT ticker) FROM sec_edgar_fundamentals_sp500").fetchone()[0]
+            con.execute(f"SELECT COUNT(DISTINCT ticker) FROM {SP500_FUNDAMENTALS_TABLE}").fetchone()[0]
         )
-        n_rows = int(con.execute("SELECT COUNT(*) FROM sec_edgar_fundamentals_sp500").fetchone()[0])
+        n_rows = int(con.execute(f"SELECT COUNT(*) FROM {SP500_FUNDAMENTALS_TABLE}").fetchone()[0])
     finally:
         con.close()
     print(f"[SP500-EDGAR] DONE: {n_companies} companies, {n_rows:,} filing rows in DuckDB.")
@@ -165,9 +184,9 @@ def load_sp500_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     con = _connect(db_path)
     try:
         df = con.execute(
-            """
+            f"""
             SELECT ticker, filed_date, period_end, form, operating_margin, roa, equity_ratio, ocf_to_assets
-            FROM sec_edgar_fundamentals_sp500
+            FROM {SP500_FUNDAMENTALS_TABLE}
             ORDER BY ticker, filed_date, period_end
             """
         ).df()

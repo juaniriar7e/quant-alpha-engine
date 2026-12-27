@@ -18,6 +18,20 @@ def _connect(db_path: Path = DEFAULT_DB_PATH) -> duckdb.DuckDBPyConnection:
     return duckdb.connect(str(db_path))
 
 
+def missing_tables(tables: tuple[str, ...], db_path: Path = DEFAULT_DB_PATH) -> list[str]:
+    """Return which of `tables` are absent or empty (a DuckDB file can exist without the data a step needs)."""
+    if not db_path.exists():
+        return list(tables)
+    con = _connect(db_path)
+    try:
+        present = {row[0] for row in con.execute("SELECT table_name FROM information_schema.tables").fetchall()}
+        return [
+            t for t in tables if t not in present or con.execute(f"SELECT 1 FROM {t} LIMIT 1").fetchone() is None
+        ]
+    finally:
+        con.close()
+
+
 def save_prices_to_duckdb(prices_long: pd.DataFrame, db_path: Path = DEFAULT_DB_PATH) -> int:
     """Persist daily adjusted ETF prices in long format (trade_date, ticker, adj_close, volume)."""
     con = _connect(db_path)

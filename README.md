@@ -3,14 +3,14 @@
 An auditable, strictly unlevered, zero-lookahead multi-asset quantitative trading engine combining:
 
 - **Phase A (`AlphaEngine V4` — Survivorship-Bias-Free ETFs):** Core-Satellite allocation (`50%` inverse-63d-vol Growth Core `SPY`/`QQQ`/`GLD`, `50%` **HRP + Ledoit-Wolf** momentum Satellite Sleeve), hysteresis rank buffer (`rank_buffer=2`), `±2%` no-trade band, regime-adaptive volatility targeting (`14%` in `RISK_ON`, `10%` in `CAUTIOUS`), dynamic `IEF`/`SHY` safe harbor, FRED VIX stress brake (`VIX >= 30`), and daily risk circuit breaker (`VIX >= 35`, 20d vol `>= 2.5x`, or 60d drawdown `<= -12%`, 21-day cooldown).
-- **Phase B (`EqualWeight_4Factor` — SEC EDGAR Point-in-Time Equities):** 4 orthogonal factors (`momentum_z`, `quality_z` from official SEC XBRL `filed_date <= t`, `value_z`, `low_vol_z`) with HRP sizing and dynamic `IEF`/`SHY` safe harbor. Under the **Iron Rule**, `EqualWeight_4Factor` beat `Purged_Ridge_ML` (21-day embargo) on OOS Sharpe (`0.84` vs `0.76`) and is selected for the **V4 Combined 60/40 Portfolio**.
+- **Phase B (`EqualWeight_4Factor` — SEC EDGAR Point-in-Time Equities):** 4 orthogonal factors (`momentum_z`, `quality_z` from official SEC XBRL `filed_date <= t`, `value_z`, `low_vol_z`) with HRP sizing and dynamic `IEF`/`SHY` safe harbor. Under the **Iron Rule**, `EqualWeight_4Factor` beat `Purged_Ridge_ML` (21-day embargo) on OOS Sharpe (`0.78` vs `0.73`) and is selected for the **V4 Combined 60/40 Portfolio**.
 - **Execution Safety (`alpaca_paper.py`):** Hardcoded `https://paper-api.alpaca.markets` (live trading URLs raise `RuntimeError`), no-short guard (never sells unheld symbols; clamps sells to `<= current_market_value`), `SELL`-first execution order, `--dry-run` default, and DuckDB TCA slippage ledger (`paper_fills_tca`).
 
 ---
 
 ## Arquitectura (Español / English)
 
-1. **Datos Point-in-Time (`data/quant_market.duckdb`):** Precios ajustados (`yfinance`), macro (`FRED`: `VIXCLS`, `T10Y2Y`, `DFF`) y fundamentales oficiales de la **SEC EDGAR** indexados estrictamente por `filed_date` (nunca `period_end`).
+1. **Datos Point-in-Time (`data/quant_market.duckdb`):** Precios ajustados (`yfinance`), macro (`FRED`: `VIXCLS`, `T10Y2Y`, `DFF`) y fundamentales oficiales de la **SEC EDGAR** indexados estrictamente por `filed_date` (nunca `period_end`). Ingresos, utilidades y flujo de caja se convierten a **12 meses móviles (TTM)**, porque un 10-Q trae cifras de 3, 6 o 9 meses y un 10-K de 12.
 2. **Motor de Señales (`signals.py`, `optimizer.py`, `ml_alpha.py`):** Todas las funciones hacen slice duro `[:as_of_date]` — cero look-ahead bias verificado con pruebas unitarias bit-a-bit.
 3. **Ejecución Segura (`alpaca_paper.py`):** Solo cuenta **Paper** de Alpaca. Bloquea cualquier URL live y nunca permite ventas en corto accidentales.
 4. **Panel Visual (`dashboard.py`):** Control Tower de solo lectura en Streamlit para auditar backtests, señales, órdenes, TCA y stress tests.
@@ -24,6 +24,7 @@ An auditable, strictly unlevered, zero-lookahead multi-asset quantitative tradin
 uv run python -m quant_engine.data
 uv run python -m quant_engine.edgar_client
 ```
+SEC ratios are stored in `sec_edgar_fundamentals_ttm` and `sec_edgar_fundamentals_sp500_ttm`. The older tables without the `_ttm` suffix mix quarterly and annual figures and are no longer read.
 
 ### 2. Run Full V4 Backtest & Final Tearsheets
 ```bash
@@ -61,6 +62,12 @@ set -a && source ~/.config/alpaca/paper.env && set +a
 ### 5. Launch Visual Dashboard (Control Tower)
 ```bash
 uv run streamlit run src/quant_engine/dashboard.py
+```
+The dashboard buttons download any data they need, so they also work on a fresh Streamlit Cloud container. The first **Refresh V6** covers about 500 companies and takes several minutes.
+
+**Deployed apps:** anyone with the URL can open the dashboard. If the Alpaca keys are in the app secrets, the Alpaca actions stay locked until you also add a password there:
+```toml
+DASHBOARD_PASSWORD = "a-long-random-password"
 ```
 
 ### 6. Run Anti-Leakage & Safety Test Suite

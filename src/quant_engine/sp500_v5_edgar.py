@@ -18,6 +18,8 @@ import pandas as pd
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics
 from quant_engine.optimizer import ledoit_wolf_cov
 from quant_engine.schemas import SAFE_ASSET
+from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
+from quant_engine.phase_b import get_latest_fundamentals_as_of
 from quant_engine.sp500_edgar import load_sp500_fundamentals
 from quant_engine.sp500_universe import load_sp500_constituents, load_sp500_prices_wide
 from quant_engine.storage import load_macro_wide, load_prices_wide
@@ -88,15 +90,9 @@ def main() -> None:
 
         if dt in eval_month_set:
             # Strictly point-in-time SEC EDGAR snapshot: filed_date <= dt
-            elig_fund = fund_df[fund_df["filed_date"] <= dt]
-            if elig_fund.empty:
+            latest_f = get_latest_fundamentals_as_of(fund_df, dt).set_index("ticker")
+            if latest_f.empty:
                 continue
-            latest_f = (
-                elig_fund.sort_values(["ticker", "filed_date", "period_end"])
-                .groupby("ticker", as_index=False)
-                .last()
-                .set_index("ticker")
-            )
 
             valid = ret_252_ex21.loc[dt].dropna().index.intersection(latest_f.index)
             if len(valid) < 30:
@@ -220,6 +216,7 @@ def main() -> None:
         f"- **Evaluation Window:** `{daily_dates[0].date()}` to `{daily_dates[-1].date()}`",
         f"- **SEC Companies in Panel:** `{fund_df['ticker'].nunique()}`",
         "- **Tx Cost:** `10 bps`/side | `vol_63d <= 65%` | `max_per_sector=3` | `15%` Ledoit-Wolf Vol Target",
+        FUNDAMENTALS_BASIS_LINE,
         "",
         "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",

@@ -7,8 +7,10 @@ Launch with:
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -23,16 +25,64 @@ import streamlit as st
 
 from quant_engine.alpaca_paper import (
     PAPER_BASE_URL,
+    attach_reference_prices,
     build_safe_rebalance_orders,
     compute_v4_target_weights,
     fetch_alpaca_account_and_positions,
     submit_paper_rebalance,
     sync_tca_from_alpaca,
 )
+from quant_engine.bootstrap import ensure_market_data, ensure_v4_inputs, ensure_v6_inputs
+from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
+from quant_engine.sp500_v6_level1 import macro_brake_status
 from quant_engine.storage import DEFAULT_DB_PATH
 
 OUTPUT_DIR = Path("output")
 LOCAL_ALPACA_ENV = Path.home() / ".config" / "alpaca" / "paper.env"
+
+
+def _secret(name: str) -> str | None:
+    """Read a Streamlit secret; None when it, or the secrets file, does not exist."""
+    try:
+        value = st.secrets.get(name)
+    except Exception:
+        return None
+    return str(value) if value else None
+
+
+def _alpaca_unlocked() -> bool:
+    """Gate Alpaca actions behind DASHBOARD_PASSWORD on deployed apps, where anyone may have the URL.
+
+    Keys stored in Streamlit secrets mean the app is deployed, so without a password it stays locked.
+    Local runs (keys from the environment or paper.env) need no password unless one is set.
+    """
+    password = _secret("DASHBOARD_PASSWORD") or os.getenv("DASHBOARD_PASSWORD")
+    if not password:
+        if _secret("APCA_API_KEY_ID") is None:
+            return True
+        st.warning("Locked: add DASHBOARD_PASSWORD to the app secrets to enable Alpaca actions.")
+        return False
+    if st.session_state.get("operator_unlocked"):
+        return True
+    typed = st.text_input("Operator password", type="password")
+    if typed:
+        if hmac.compare_digest(typed.encode(), password.encode()):
+            st.session_state["operator_unlocked"] = True
+            return True
+        st.error("Wrong password.")
+    return False
+
+
+def _render_report(path: Path) -> None:
+    """Render a generated report, flagging SEC-based results computed before the TTM fix."""
+    text = path.read_text()
+    if FUNDAMENTALS_BASIS_LINE not in text:
+        st.warning(
+            "Outdated results: this report was generated before SEC income figures were converted to trailing "
+            "twelve months, so its stock rankings and returns are unreliable. Re-run it to update."
+        )
+    # Relative image links only resolve on GitHub; the charts are shown separately with st.image.
+    st.markdown(re.sub(r"^!\[.*?\]\(.*?\)$", "", text, flags=re.MULTILINE))
 
 
 def _ensure_alpaca_env() -> bool:
@@ -41,15 +91,11 @@ def _ensure_alpaca_env() -> bool:
         return True
 
     # 1. Check Streamlit Cloud secrets
-    try:
-        key = st.secrets.get("APCA_API_KEY_ID")
-        secret = st.secrets.get("APCA_API_SECRET_KEY")
-        if key and secret:
-            os.environ["APCA_API_KEY_ID"] = str(key)
-            os.environ["APCA_API_SECRET_KEY"] = str(secret)
-            return True
-    except Exception:
-        pass
+    key, secret = _secret("APCA_API_KEY_ID"), _secret("APCA_API_SECRET_KEY")
+    if key and secret:
+        os.environ["APCA_API_KEY_ID"] = key
+        os.environ["APCA_API_SECRET_KEY"] = secret
+        return True
 
     # 2. Check local paper.env
     if LOCAL_ALPACA_ENV.exists():
@@ -70,21 +116,23 @@ def _ensure_alpaca_env() -> bool:
 def _query_duckdb_safe(sql: str, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     if not db_path.exists():
         return pd.DataFrame()
-    con = duckdb.connect(str(db_path), read_only=True)
     try:
-        return con.execute(sql).df()
-    except Exception:
+        with duckdb.connect(str(db_path), read_only=True) as con:
+            return con.execute(sql).df()
+    except duckdb.Error:  # table not created yet, or the DB is being written by a refresh
         return pd.DataFrame()
-    finally:
-        con.close()
 
 
 def _run_alpaca_rebalance(mode: str, execute: bool) -> dict[str, Any]:
     if not _ensure_alpaca_env():
         raise RuntimeError("Alpaca Paper credentials not configured (set env vars, st.secrets, or ~/.config/alpaca/paper.env).")
+    if mode == "etf":
+        ensure_market_data()
+    else:
+        ensure_v4_inputs()
     equity_usd, _cur_w, cur_mv = fetch_alpaca_account_and_positions(base_url=PAPER_BASE_URL)
     as_of_str, target_w = compute_v4_target_weights(mode=mode)
-    orders = build_safe_rebalance_orders(target_w, equity_usd, cur_mv)
+    orders = attach_reference_prices(build_safe_rebalance_orders(target_w, equity_usd, cur_mv), as_of_str)
     results = submit_paper_rebalance(orders, base_url=PAPER_BASE_URL, dry_run=not execute)
     return {
         "as_of": as_of_str,
@@ -107,12 +155,10 @@ def render_dashboard() -> None:
         mode = st.selectbox("Strategy mode", options=["combined", "etf"], index=0)
 
         if st.button("Refresh Market & Macro Data", use_container_width=True):
-            with st.spinner("Refreshing market and FRED macro data..."):
+            with st.spinner("Refreshing market, FRED macro and V4 stock data..."):
                 try:
-                    from quant_engine.data import ingest_all_market_data
-
-                    ingest_all_market_data()
-                    st.success("Market and macro data refreshed.")
+                    ensure_v4_inputs(refresh=True)
+                    st.success("Market, macro and V4 stock data refreshed.")
                 except Exception as exc:
                     st.error(f"Refresh failed: {exc}")
 
@@ -122,6 +168,7 @@ def render_dashboard() -> None:
                     from quant_engine.ml_alpha import main as run_v4_ml_comparison
                     from quant_engine.pipeline import main as run_full_pipeline
 
+                    ensure_v4_inputs()
                     run_full_pipeline()
                     run_v4_ml_comparison()
                     st.success("V4 backtest and tearsheet updated.")
@@ -130,7 +177,8 @@ def render_dashboard() -> None:
 
         st.divider()
         st.subheader("Alpaca Paper Execution")
-        if st.button("Preview Paper Rebalance (Dry-Run)", use_container_width=True):
+        unlocked = _alpaca_unlocked()  # locked actions are not rendered at all, so they cannot be triggered
+        if unlocked and st.button("Preview Paper Rebalance (Dry-Run)", use_container_width=True):
             with st.spinner("Computing dry-run rebalance against Alpaca Paper..."):
                 try:
                     st.session_state["last_rebalance"] = _run_alpaca_rebalance(mode=mode, execute=False)
@@ -138,8 +186,10 @@ def render_dashboard() -> None:
                 except Exception as exc:
                     st.error(f"Preview failed: {exc}")
 
-        confirm_exec = st.checkbox("Confirm Paper-Only Execution (paper-api.alpaca.markets)", value=False)
-        if st.button("Execute Paper Rebalance", disabled=not confirm_exec, use_container_width=True):
+        confirm_exec = unlocked and st.checkbox(
+            "Confirm Paper-Only Execution (paper-api.alpaca.markets)", value=False
+        )
+        if unlocked and st.button("Execute Paper Rebalance", disabled=not confirm_exec, use_container_width=True):
             with st.spinner("Submitting paper orders to paper-api.alpaca.markets..."):
                 try:
                     st.session_state["last_rebalance"] = _run_alpaca_rebalance(mode=mode, execute=True)
@@ -147,13 +197,18 @@ def render_dashboard() -> None:
                 except Exception as exc:
                     st.error(f"Execution failed: {exc}")
 
-        if st.button("Sync Alpaca TCA Fills", use_container_width=True):
+        if unlocked and st.button("Sync Alpaca TCA Fills", use_container_width=True):
             with st.spinner("Syncing closed paper fills..."):
                 try:
                     if not _ensure_alpaca_env():
                         raise RuntimeError("Alpaca Paper credentials not configured.")
-                    n = sync_tca_from_alpaca(base_url=PAPER_BASE_URL)
-                    st.success(f"Synced {n} filled orders to paper_fills_tca.")
+                    res = sync_tca_from_alpaca(base_url=PAPER_BASE_URL)
+                    st.success(f"Logged {res.logged} new fills ({res.already_logged} already logged).")
+                    if res.no_reference_price:
+                        st.warning(
+                            f"{res.no_reference_price} fills skipped: they have no recorded signal price, "
+                            "so their slippage is unknown."
+                        )
                 except Exception as exc:
                     st.error(f"TCA sync failed: {exc}")
 
@@ -183,7 +238,7 @@ def render_dashboard() -> None:
     with tab1:
         tearsheet_path = OUTPUT_DIR / "v4_final_tearsheet.md"
         if tearsheet_path.exists():
-            st.markdown(tearsheet_path.read_text())
+            _render_report(tearsheet_path)
         else:
             st.info("Run `uv run python -m quant_engine.ml_alpha` to generate `output/v4_final_tearsheet.md`.")
 
@@ -221,7 +276,8 @@ def render_dashboard() -> None:
 
         pb_os = OUTPUT_DIR / "phase_b_order_sheet.md"
         if pb_os.exists():
-            with st.expander("Combined 60/40 Order Sheet (ETF V3 + Phase B Stocks)"):
+            with st.expander("Phase B research sheet (ETF + Quality/Momentum stocks), not what Execute sends"):
+                st.caption("For the V4 orders that Execute would send, use Preview Paper Rebalance in the sidebar.")
                 st.markdown(pb_os.read_text())
 
     with tab3:
@@ -237,13 +293,17 @@ def render_dashboard() -> None:
         if tca_df.empty:
             st.info("No rows in paper_fills_tca yet.")
         else:
-            st.metric("Average Slippage (bps)", f"{tca_df['slippage_bps'].mean():.2f}")
+            # Rows without order_id come from the old sync, which compared each fill with itself (always 0 bps).
+            valid = tca_df[tca_df["order_id"].notna()] if "order_id" in tca_df.columns else tca_df.iloc[0:0]
+            st.metric("Average Slippage (bps)", f"{valid['slippage_bps'].mean():.2f}" if len(valid) else "N/A")
+            if len(valid) < len(tca_df):
+                st.caption(f"Average excludes {len(tca_df) - len(valid)} old rows without a real reference price.")
             st.dataframe(tca_df, use_container_width=True)
 
     with tab4:
         stress_path = OUTPUT_DIR / "stress_test_report.md"
         if stress_path.exists():
-            st.markdown(stress_path.read_text())
+            _render_report(stress_path)
         else:
             st.info("Run `uv run python -m quant_engine.stress_suite` to generate `output/stress_test_report.md`.")
 
@@ -279,13 +339,15 @@ def render_dashboard() -> None:
 | **Sharpe (vs SHY)** | Excess return over T-Bills per unit of total volatility. Above `0.80` unlevered over 15+ years is strong. |
 | **Calmar** | `CAGR / |Max Drawdown|`. Measures reward per unit of worst-case crisis pain. |
 | **Max Drawdown** | Worst peak-to-trough decline over the full period. |
-| **Slippage (TCA, bps)** | Difference between expected close price and actual Alpaca fill price (`1 bp = 0.01%`). Keep average `< 15 bps`. |
+| **Slippage (TCA, bps)** | Difference between the signal's close price, stored with each order, and the actual Alpaca fill price (`1 bp = 0.01%`). Keep average `< 15 bps`. |
 
 ---
 
 ### 3. Operating Workflow (Zero Terminal Needed)
 
-1. **Refresh Market & Macro Data (Sidebar):** Pulls latest split/dividend-adjusted ETF prices and official FRED macro series (`VIX`, `10Y-2Y` spread, `DFF`) into DuckDB.
+On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWORD` to the app secrets and type it in the sidebar.
+
+1. **Refresh Market & Macro Data (Sidebar):** Pulls latest split/dividend-adjusted ETF prices and official FRED macro series (`VIX`, `10Y-2Y` spread, `DFF`), plus SEC fundamentals and prices for the V4 stocks, into DuckDB.
 2. **Run V4 Backtest (Sidebar):** Recomputes the full zero-lookahead V4 tearsheet, 4-factor stock model, and updated monthly order sheet.
 3. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed).
 4. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code).
@@ -305,10 +367,14 @@ def render_dashboard() -> None:
     with tab6:
         st.subheader("S&P 500 V6 Stock Picker — Level 1 Complete")
         if st.button("Refresh V6 Signals & Live Overlay", use_container_width=False):
-            with st.spinner("Refreshing V6 scoring, FRED HY spread, Form 4 & EPS Surprise overlay..."):
+            with st.spinner(
+                "Refreshing V6 scoring, FRED HY spread, Form 4 & EPS Surprise overlay. "
+                "The first run downloads ~500 companies and takes several minutes..."
+            ):
                 try:
                     from quant_engine.sp500_v6_level1 import main as run_v6_level1
 
+                    ensure_v6_inputs()
                     run_v6_level1()
                     st.success("V6 signals, live conviction overlay, and CSV/tearsheet updated.")
                 except Exception as exc:
@@ -341,16 +407,14 @@ def render_dashboard() -> None:
             else None
         )
 
-        brake_on = (
-            (vix_val is not None and vix_val >= 30.0)
-            or (hy_val is not None and hy_val >= 5.5)
-            or (breadth_val is not None and breadth_val < 0.35)
-        )
+        brake = macro_brake_status(vix_val, hy_val, breadth_val)
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("VIX (FRED)", f"{vix_val:.2f}" if vix_val is not None else "N/A")
         m2.metric("HY Credit Spread", f"{hy_val:.2f}%" if hy_val is not None else "N/A")
         m3.metric("S&P 500 Breadth (>200d)", f"{breadth_val*100:.1f}%" if breadth_val is not None else "N/A")
-        m4.metric("Macro Brake", "DEFENSIVE 50% CASH" if brake_on else "NORMAL")
+        m4.metric("Macro Brake", brake)
+        if brake == "NO DATA":
+            st.warning("Macro inputs are missing, so the brake cannot be evaluated. Run Refresh V6 to load them.")
 
         # Load Top 15 CSV (works both locally and on Streamlit Cloud without DuckDB)
         v6_csv = OUTPUT_DIR / "v6_level1_top15.csv"
@@ -359,16 +423,23 @@ def render_dashboard() -> None:
             fc1, fc2, fc3 = st.columns(3)
             sectors = sorted(df_v6["Sector"].dropna().unique().tolist())
             sel_sectors = fc1.multiselect("Filter by Sector", options=sectors, default=sectors)
-            min_eps = fc2.number_input("Min EPS Surprise (%)", value=-100.0, step=1.0)
+            no_eps_filter = -100.0
+            min_eps = fc2.number_input("Min EPS Surprise (%)", value=no_eps_filter, step=1.0)
             min_f4 = fc3.number_input("Min Form 4 Filings (90d)", value=0, step=1)
 
             filtered = df_v6[df_v6["Sector"].isin(sel_sectors)].copy()
-            if "EPS_Surprise_pct" in filtered.columns:
-                filtered = filtered[filtered["EPS_Surprise_pct"].fillna(-999.0) >= min_eps]
+            if "EPS_Surprise_pct" in filtered.columns and min_eps > no_eps_filter:
+                filtered = filtered[filtered["EPS_Surprise_pct"] >= min_eps]
             if "Form4_90d" in filtered.columns:
                 filtered = filtered[filtered["Form4_90d"].fillna(0) >= min_f4]
 
             st.subheader("Top Ranked Opportunities (V6 Level 1)")
+            v6_report = OUTPUT_DIR / "v6_level1_tearsheet.md"
+            if not v6_report.exists() or FUNDAMENTALS_BASIS_LINE not in v6_report.read_text():
+                st.warning(
+                    "Outdated ranking: Delta ROA and Accruals mix quarterly and annual figures. "
+                    "Run Refresh V6 to recompute it."
+                )
             st.dataframe(filtered, use_container_width=True)
 
             # Single-Stock Decision Drilldown
@@ -424,7 +495,7 @@ def render_dashboard() -> None:
         v6_ts = OUTPUT_DIR / "v6_level1_tearsheet.md"
         if v6_ts.exists():
             with st.expander("V6 vs V5 vs SPY Backtest Summary"):
-                st.markdown(v6_ts.read_text())
+                _render_report(v6_ts)
 
 
 if __name__ == "__main__":
