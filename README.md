@@ -63,14 +63,29 @@ set -a && source ~/.config/alpaca/paper.env && set +a
 ```bash
 uv run streamlit run src/quant_engine/dashboard.py
 ```
-The dashboard buttons download any data they need, so they also work on a fresh Streamlit Cloud container. The first **Refresh V6** covers about 500 companies and takes several minutes.
+The dashboard buttons download any data they need, so they also work on a fresh Streamlit Cloud container. The first **Refresh V6** or **Refresh V7** covers about 500 companies and takes several minutes.
 
 **Deployed apps:** anyone with the URL can open the dashboard. If the Alpaca keys are in the app secrets, the Alpaca actions stay locked until you also add a password there:
 ```toml
 DASHBOARD_PASSWORD = "a-long-random-password"
 ```
 
-### 6. Run Anti-Leakage & Safety Test Suite
+### 6. V7: S&P 500 sin sesgo de supervivencia / Unbiased S&P 500
+```bash
+uv run python -m quant_engine.sp500_v7_pit
+```
+V7 usa las empresas que estaban en el índice en cada fecha, incluidas las que luego salieron o quebraron (ver [`reference/README.md`](src/quant_engine/reference/README.md)). Requiere los datos de **Refresh V7**.
+
+| 2017-2026 | CAGR | Sharpe | Max Drawdown |
+| :--- | :---: | :---: | :---: |
+| V7 | 12.98% | 0.67 | -33.7% |
+| SPY | 14.47% | 0.73 | -33.7% |
+| RSP (partes iguales) | 11.50% | 0.58 | -39.0% |
+| V6, mismas empresas históricas | 7.51% | 0.47 | -26.5% |
+
+Las reglas y el listón se fijaron antes de la primera corrida: superar en Sharpe a SPY, a RSP y al 95% de 200 carteras al azar con las mismas reglas. **V7 supera a RSP, pero no a SPY, y queda justo por debajo del 95% (94%).** No ajustes las reglas para que pase: eso sería sobreajustar.
+
+### 7. Run Anti-Leakage & Safety Test Suite
 ```bash
 uv run pytest -v
 ```

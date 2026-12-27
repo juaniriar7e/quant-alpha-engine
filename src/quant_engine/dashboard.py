@@ -19,6 +19,23 @@ _SRC_DIR = str(Path(__file__).resolve().parents[1])
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
+
+def _drop_outdated_modules() -> None:
+    """Forget loaded `quant_engine` modules when their files changed.
+
+    Streamlit Cloud updates the files of a running app but keeps old modules in memory, so a new dashboard could
+    import names that the old modules do not have (ImportError until someone reboots the app).
+    """
+    newest = max(p.stat().st_mtime_ns for p in Path(_SRC_DIR, "quant_engine").glob("*.py"))
+    if getattr(sys, "_quant_engine_version", None) != newest:
+        for name in [n for n in sys.modules if n.split(".")[0] == "quant_engine"]:
+            del sys.modules[name]
+        sys._quant_engine_version = newest
+
+
+_drop_outdated_modules()
+
+import altair as alt
 import duckdb
 import pandas as pd
 import streamlit as st
@@ -32,13 +49,58 @@ from quant_engine.alpaca_paper import (
     submit_paper_rebalance,
     sync_tca_from_alpaca,
 )
-from quant_engine.bootstrap import ensure_market_data, ensure_v4_inputs, ensure_v6_inputs
+from quant_engine.bootstrap import ensure_market_data, ensure_v4_inputs, ensure_v6_inputs, ensure_v7_inputs
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
+from quant_engine.sp500_history import snapshot_is_old
 from quant_engine.sp500_v6_level1 import macro_brake_status
 from quant_engine.storage import DEFAULT_DB_PATH
 
 OUTPUT_DIR = Path("output")
 LOCAL_ALPACA_ENV = Path.home() / ".config" / "alpaca" / "paper.env"
+
+
+V6_BIAS_NOTE = (
+    "The V6 backtest only includes companies that are in the index today, which inflates it. With the real historical "
+    "members, the same rules returned 7.5% a year (Sharpe 0.47) instead of 12.2%. See the V7 tab."
+)
+
+
+def _render_v7() -> None:
+    st.subheader("S&P 500 V7 — Momentum + Quality on the Real Historical Index")
+    st.caption("Research only: the Alpaca buttons in the sidebar trade V4, not this portfolio.")
+    if st.button("Refresh V7"):
+        with st.spinner("Updating prices and SEC data, then running V7 and 200 random portfolios. Takes minutes..."):
+            try:
+                from quant_engine.sp500_v7_pit import main as run_v7
+
+                ensure_v7_inputs()
+                run_v7()
+                st.success("V7 updated.")
+            except Exception as exc:
+                st.error(f"V7 refresh failed: {exc}")
+
+    if snapshot_is_old():
+        st.warning(
+            "The list of index members is more than 120 days old, so recent index changes are missing. "
+            "It has to be rebuilt from the latest SEC filings (see `reference/README.md`)."
+        )
+    report, portfolio, growth = (OUTPUT_DIR / f for f in ("v7_tearsheet.md", "v7_portfolio.csv", "v7_growth.csv"))
+    if not (report.exists() and portfolio.exists() and growth.exists()):
+        st.info("No V7 results yet. Press Refresh V7.")
+        return
+    summary, _, holdings = report.read_text().partition("## Portfolio")
+    st.markdown(summary.partition("\n")[2])
+    st.subheader("Growth of $1")
+    curves = pd.read_csv(growth, parse_dates=["month"]).melt("month", var_name="Portfolio", value_name="value")
+    chart = alt.Chart(curves).mark_line().encode(
+        x=alt.X("month:T", title=None, axis=alt.Axis(format="%Y", tickCount="year")),
+        y=alt.Y("value:Q", title="USD"),
+        color=alt.Color("Portfolio:N", legend=alt.Legend(orient="bottom", title=None)),
+        tooltip=["Portfolio", alt.Tooltip("month:T", format="%b %Y"), alt.Tooltip("value:Q", format=".2f")],
+    )
+    st.altair_chart(chart, use_container_width=True)
+    st.subheader(f"Portfolio {holdings.partition(chr(10))[0].strip()}")
+    st.dataframe(pd.read_csv(portfolio), use_container_width=True, hide_index=True)
 
 
 def _secret(name: str) -> str | None:
@@ -224,7 +286,7 @@ def render_dashboard() -> None:
             if rb["orders"]:
                 st.dataframe(pd.DataFrame(rb["orders"]), use_container_width=True)
 
-    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
         [
             "Overview & Backtest V4",
             "Order Sheet & Signals",
@@ -232,6 +294,7 @@ def render_dashboard() -> None:
             "Stress Tests",
             "Documentation & Guide",
             "S&P 500 V6 Stock Picker",
+            "S&P 500 V7 (Unbiased)",
         ]
     )
 
@@ -366,6 +429,7 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
 
     with tab6:
         st.subheader("S&P 500 V6 Stock Picker — Level 1 Complete")
+        st.warning(V6_BIAS_NOTE)
         if st.button("Refresh V6 Signals & Live Overlay", use_container_width=False):
             with st.spinner(
                 "Refreshing V6 scoring, FRED HY spread, Form 4 & EPS Surprise overlay. "
@@ -496,6 +560,9 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
         if v6_ts.exists():
             with st.expander("V6 vs V5 vs SPY Backtest Summary"):
                 _render_report(v6_ts)
+
+    with tab7:
+        _render_v7()
 
 
 if __name__ == "__main__":

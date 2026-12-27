@@ -1,0 +1,698 @@
+ticker,name,sector,cik,first_snapshot,last_snapshot
+A,Agilent Technologies Inc,Health Care,1090872,2016-09-30,2026-09-30
+AA,"Alcoa, Inc.",Materials,4281,2016-09-30,2016-09-30
+AAL,American Airlines Group Inc,Industrials,6201,2016-09-30,2024-06-30
+AAP,Advance Auto Parts Inc,Consumer Discretionary,1158449,2016-09-30,2023-06-30
+AAPL,Apple Inc,Information Technology,320193,2016-09-30,2026-09-30
+ABBV,AbbVie Inc,Health Care,1551152,2016-09-30,2026-09-30
+ABMD.OLD,ABIOMED Inc,Health Care,815094,2018-09-30,2022-09-30
+ABNB,Airbnb Inc,Consumer Discretionary,1559720,2023-09-30,2026-09-30
+ABT,Abbott Laboratories,Health Care,1800,2016-09-30,2026-09-30
+ACGL,Arch Capital Group Ltd,Financials,947484,2022-12-31,2026-09-30
+ACN,Accenture PLC,Information Technology,1467373,2016-09-30,2026-09-30
+ADBE,Adobe Inc,Information Technology,796343,2016-09-30,2026-09-30
+ADI,Analog Devices Inc,Information Technology,6281,2016-09-30,2026-09-30
+ADM,Archer-Daniels-Midland Co,Consumer Staples,7084,2016-09-30,2026-09-30
+ADP,Automatic Data Processing Inc,Industrials,8670,2016-09-30,2026-09-30
+ADSK,Autodesk Inc,Information Technology,769397,2016-09-30,2026-09-30
+AEE,Ameren Corp,Utilities,1002910,2016-09-30,2026-09-30
+AEP,American Electric Power Co Inc,Utilities,4904,2016-09-30,2026-09-30
+AES.OLD,AES Corp/The,Utilities,874761,2016-09-30,2026-09-30
+AET.OLD,"Aetna, Inc.",Health Care,1122304,2016-09-30,2018-09-30
+AFL,Aflac Inc,Financials,4977,2016-09-30,2026-09-30
+AGN.OLD,Allergan PLC,Health Care,1578845,2016-09-30,2020-03-31
+AIG,American International Group Inc,Financials,5272,2016-09-30,2026-09-30
+AIV,Apartment Investment and Management Co,Real Estate,922864,2016-09-30,2020-09-30
+AIZ,Assurant Inc,Financials,1267238,2016-09-30,2026-09-30
+AJG,Arthur J Gallagher & Co,Financials,354190,2016-09-30,2026-09-30
+AKAM,Akamai Technologies Inc,Information Technology,1086222,2016-09-30,2026-09-30
+ALB,Albemarle Corp,Materials,915913,2016-09-30,2026-09-30
+ALGN,Align Technology Inc,Health Care,1097149,2017-09-30,2026-09-30
+ALK,Alaska Air Group Inc,Industrials,766421,2016-09-30,2023-09-30
+ALL,Allstate Corp/The,Financials,899051,2016-09-30,2026-09-30
+ALLE,Allegion plc,Industrials,1579241,2016-09-30,2026-09-30
+ALXN.OLD,Alexion Pharmaceuticals Inc,Health Care,899866,2016-09-30,2021-06-30
+AMAT,Applied Materials Inc,Information Technology,6951,2016-09-30,2026-09-30
+AMCR,Amcor PLC,Materials,1748790,2019-09-30,2026-09-30
+AMD,Advanced Micro Devices Inc,Information Technology,2488,2017-03-31,2026-09-30
+AME,AMETEK Inc,Industrials,1037868,2016-09-30,2026-09-30
+AMG,Affiliated Managers Group Inc,Financials,1004434,2016-09-30,2019-09-30
+AMGN,Amgen Inc,Health Care,318154,2016-09-30,2026-09-30
+AMP,Ameriprise Financial Inc,Financials,820027,2016-09-30,2026-09-30
+AMT,American Tower Corp,Real Estate,1053507,2016-09-30,2026-09-30
+AMTM,Amentum Holdings Inc,Industrials,,2024-09-30,2024-09-30
+AMZN,Amazon.com Inc,Consumer Discretionary,1018724,2016-09-30,2026-09-30
+AN,"AutoNation, Inc.",Consumer Discretionary,350698,2016-09-30,2017-03-31
+ANDV.OLD,Andeavor,Energy,50104,2017-09-30,2018-09-30
+ANET,Arista Networks Inc,Information Technology,1596532,2018-09-30,2026-09-30
+ANSS.OLD,ANSYS Inc,Information Technology,1013462,2017-09-30,2025-06-30
+AON,Aon PLC,Financials,315293,2016-09-30,2026-09-30
+AOS,A O Smith Corp,Industrials,91142,2017-09-30,2026-09-30
+APA,APA Corp,Energy,1841666,2016-09-30,2026-09-30
+APC.OLD,Anadarko Petroleum Corp.,Energy,773910,2016-09-30,2019-03-31
+APD,Air Products and Chemicals Inc,Materials,2969,2016-09-30,2026-09-30
+APH,Amphenol Corp,Information Technology,820313,2016-09-30,2026-09-30
+APO,Apollo Global Management Inc,Financials,1858681,2024-12-31,2026-09-30
+APP,AppLovin Corp,Communication Services,1751008,2025-09-30,2026-09-30
+APTV,Aptiv PLC,Consumer Discretionary,1521332,2016-09-30,2026-09-30
+ARE,Alexandria Real Estate Equities Inc,Real Estate,1035443,2017-03-31,2026-09-30
+ARES,Ares Management Corp,Financials,1176948,2025-12-31,2026-09-30
+ARNC.OLD,Arconic Inc,Industrials,4281,2017-03-31,2020-03-31
+ATO,Atmos Energy Corp,Utilities,731802,2019-03-31,2026-09-30
+ATVI.OLD,Activision Blizzard Inc,Communication Services,718877,2016-09-30,2023-09-30
+AVB.OLD,AvalonBay Communities Inc,Real Estate,915912,2016-09-30,2026-06-30
+AVGO,Broadcom Inc,Information Technology,1730168,2016-09-30,2026-09-30
+AVY,Avery Dennison Corp,Materials,8818,2016-09-30,2026-09-30
+AWK,American Water Works Co Inc,Utilities,1410636,2016-09-30,2026-09-30
+AXON,Axon Enterprise Inc,Industrials,1069183,2023-06-30,2026-09-30
+AXP,American Express Co,Financials,4962,2016-09-30,2026-09-30
+AYI,"Acuity Brands, Inc.",Industrials,1144215,2016-09-30,2018-03-31
+AZO,AutoZone Inc,Consumer Discretionary,866787,2016-09-30,2026-09-30
+BA,Boeing Co/The,Industrials,12927,2016-09-30,2026-09-30
+BAC,Bank of America Corp,Financials,70858,2016-09-30,2026-09-30
+BALL,Ball Corp,Materials,9389,2016-09-30,2026-09-30
+BAX,Baxter International Inc,Health Care,10456,2016-09-30,2026-09-30
+BBBYQ.OLD,"Bed Bath & Beyond, Inc.",Consumer Discretionary,886158,2016-09-30,2017-03-31
+BBWI,Bath & Body Works Inc,Consumer Discretionary,701985,2016-09-30,2024-09-30
+BBY,Best Buy Co Inc,Consumer Discretionary,764478,2016-09-30,2026-09-30
+BCR.OLD,"C.R. Bard, Inc.",Health Care,9892,2016-09-30,2017-09-30
+BDX,Becton Dickinson & Co,Health Care,10795,2016-09-30,2026-09-30
+BE,Bloom Energy Corp,Industrials,1664703,2026-09-30,2026-09-30
+BEN,Franklin Templeton Inc,Financials,38777,2016-09-30,2026-09-30
+BF-B,Brown-Forman Corp,Consumer Staples,14693,2016-09-30,2026-09-30
+BFH,Alliance Data Systems Corp,Financials,1101215,2016-09-30,2020-03-31
+BG,Bunge Global SA,Consumer Staples,1996862,2023-03-31,2026-09-30
+BHF,"Brighthouse Financial, Inc.",Financials,1685040,2017-09-30,2019-03-31
+BIIB,Biogen Inc,Health Care,875045,2016-09-30,2026-09-30
+BIO,Bio-Rad Laboratories Inc,Health Care,12208,2020-06-30,2024-06-30
+BKNG,Booking Holdings Inc,Consumer Discretionary,1075531,2016-09-30,2026-09-30
+BKR,Baker Hughes Co,Energy,1701605,2016-09-30,2026-09-30
+BLDR,Builders FirstSource Inc,Industrials,1316835,2023-12-31,2026-06-30
+BLK,Blackrock Inc,Financials,2012383,2016-09-30,2026-09-30
+BMY,Bristol-Myers Squibb Co,Health Care,14272,2016-09-30,2026-09-30
+BNY,Bank of New York Mellon Corp/The,Financials,1390777,2016-09-30,2026-09-30
+BR,Broadridge Financial Solutions Inc,Industrials,1383312,2018-09-30,2026-09-30
+BRK-B,Berkshire Hathaway Inc,Financials,1067983,2016-09-30,2026-09-30
+BRO,Brown & Brown Inc,Financials,79282,2021-09-30,2026-09-30
+BSX,Boston Scientific Corp,Health Care,885725,2016-09-30,2026-09-30
+BWA,BorgWarner Inc,Consumer Discretionary,908255,2016-09-30,2024-12-31
+BX,Blackstone Inc,Financials,1393818,2023-09-30,2026-09-30
+BXP,BXP Inc,Real Estate,1037540,2016-09-30,2026-09-30
+C,Citigroup Inc,Financials,831001,2016-09-30,2026-09-30
+CA.OLD,"CA, Inc.",Information Technology,356028,2016-09-30,2018-09-30
+CAG,Conagra Brands Inc,Consumer Staples,23217,2016-09-30,2026-03-31
+CAH,Cardinal Health Inc,Health Care,721371,2016-09-30,2026-09-30
+CARR,Carrier Global Corp,Industrials,1783180,2020-06-30,2026-09-30
+CASY,Casey's General Stores Inc,Consumer Staples,726958,2026-06-30,2026-09-30
+CAT,Caterpillar Inc,Industrials,18230,2016-09-30,2026-09-30
+CB,Chubb Ltd,Financials,896159,2016-09-30,2026-09-30
+CBOE,Cboe Global Markets Inc,Financials,1374310,2017-03-31,2026-09-30
+CBRE,CBRE Group Inc,Real Estate,1138118,2016-09-30,2026-09-30
+CCI,Crown Castle Inc,Real Estate,1051470,2016-09-30,2026-09-30
+CCL,Carnival Corp Ltd,Consumer Discretionary,815097,2016-09-30,2026-09-30
+CDNS,Cadence Design Systems Inc,Information Technology,813672,2017-09-30,2026-09-30
+CDW,CDW Corp/DE,Information Technology,1402057,2019-09-30,2026-09-30
+CE,Celanese Corp,Materials,1306830,2019-03-31,2024-12-31
+CEG,Constellation Energy Corp,Utilities,1868275,2022-03-31,2026-09-30
+CELG.OLD,Celgene Corp,Health Care,816284,2016-09-30,2019-09-30
+CERN.OLD,Cerner Corp,Information Technology,804753,2016-09-30,2022-03-31
+CF,CF Industries Holdings Inc,Materials,1324404,2016-09-30,2026-09-30
+CFG,Citizens Financial Group Inc,Financials,759944,2016-09-30,2026-09-30
+CHD,Church & Dwight Co Inc,Consumer Staples,313927,2016-09-30,2026-09-30
+CHK.OLD,Chesapeake Energy Corp.,Energy,895126,2016-09-30,2017-09-30
+CHRW,CH Robinson Worldwide Inc,Industrials,1043277,2016-09-30,2026-09-30
+CHTR,Charter Communications Inc,Communication Services,1091667,2016-09-30,2026-09-30
+CI,Cigna Group/The,Health Care,1739940,2016-09-30,2026-09-30
+CIEN,Ciena Corp,Information Technology,936395,2026-03-31,2026-09-30
+CINF,Cincinnati Financial Corp,Financials,20286,2016-09-30,2026-09-30
+CL,Colgate-Palmolive Co,Consumer Staples,21665,2016-09-30,2026-09-30
+CLX,Clorox Co/The,Consumer Staples,21076,2016-09-30,2026-09-30
+CMA.OLD,Comerica Inc,Financials,28412,2016-09-30,2024-03-31
+CMCSA,Comcast Corp,Communication Services,1166691,2016-09-30,2026-09-30
+CME,CME Group Inc,Financials,1156375,2016-09-30,2026-09-30
+CMG,Chipotle Mexican Grill Inc,Consumer Discretionary,1058090,2016-09-30,2026-09-30
+CMI,Cummins Inc,Industrials,26172,2016-09-30,2026-09-30
+CMS,CMS Energy Corp,Utilities,811156,2016-09-30,2026-09-30
+CNC,Centene Corp,Health Care,1071739,2016-09-30,2026-09-30
+CNP,CenterPoint Energy Inc,Utilities,1130310,2016-09-30,2026-09-30
+COF,Capital One Financial Corp,Financials,927628,2016-09-30,2026-09-30
+COHR,Coherent Corp,Information Technology,820318,2026-03-31,2026-09-30
+COIN,Coinbase Global Inc,Financials,1679788,2025-06-30,2026-09-30
+COL.OLD,"Rockwell Collins, Inc.",Industrials,1137411,2016-09-30,2018-09-30
+COO,Cooper Cos Inc/The,Health Care,711404,2016-09-30,2026-09-30
+COP,ConocoPhillips,Energy,1163165,2016-09-30,2026-09-30
+COR,Cencora Inc,Health Care,1140859,2016-09-30,2026-09-30
+COST,Costco Wholesale Corp,Consumer Staples,909832,2016-09-30,2026-09-30
+COTY,Coty Inc,Consumer Staples,1024305,2016-09-30,2020-06-30
+CPAY,Corpay Inc,Financials,1175454,2018-09-30,2026-09-30
+CPB,Campbell's Company/The,Consumer Staples,16732,2016-09-30,2026-03-31
+CPRI,Capri Holdings Ltd,Consumer Discretionary,1530721,2016-09-30,2020-03-31
+CPRT,Copart Inc,Industrials,900075,2018-09-30,2026-09-30
+CPT,Camden Property Trust,Real Estate,906345,2022-06-30,2026-09-30
+CRH,CRH PLC,Materials,849395,2025-12-31,2026-09-30
+CRL,Charles River Laboratories International Inc,Health Care,1100682,2021-06-30,2026-09-30
+CRM,Salesforce Inc,Information Technology,1108524,2016-09-30,2026-09-30
+CRWD,Crowdstrike Holdings Inc,Information Technology,1535527,2024-06-30,2026-09-30
+CSCO,Cisco Systems Inc,Information Technology,858877,2016-09-30,2026-09-30
+CSGP,CoStar Group Inc,Real Estate,1057352,2022-09-30,2026-09-30
+CSRA.OLD,"CSRA, Inc.",Information Technology,1646383,2016-09-30,2018-03-31
+CSX,CSX Corp,Industrials,277948,2016-09-30,2026-09-30
+CTAS,Cintas Corp,Industrials,723254,2016-09-30,2026-09-30
+CTLT.OLD,Catalent Inc,Health Care,1596783,2020-09-30,2024-09-30
+CTRA.OLD,Coterra Energy Inc,Energy,858470,2016-09-30,2026-03-31
+CTSH,Cognizant Technology Solutions Corp,Information Technology,1058290,2016-09-30,2026-09-30
+CTVA,Corteva Inc,Materials,1755672,2019-09-30,2026-09-30
+CTXS.OLD,Citrix Systems Inc,Information Technology,877890,2016-09-30,2022-09-30
+CVNA,Carvana Co,Consumer Discretionary,1690820,2025-12-31,2026-09-30
+CVS,CVS Health Corp,Health Care,64803,2016-09-30,2026-09-30
+CVX,Chevron Corp,Energy,93410,2016-09-30,2026-09-30
+CXO.OLD,Concho Resources Inc,Energy,1358071,2016-09-30,2020-12-31
+CZR,Caesars Entertainment Inc,Consumer Discretionary,1590895,2021-03-31,2025-06-30
+D,Dominion Energy Inc,Utilities,715957,2016-09-30,2026-09-30
+DAL,Delta Air Lines Inc,Industrials,27904,2016-09-30,2026-09-30
+DASH,DoorDash Inc,Consumer Discretionary,1792789,2025-03-31,2026-09-30
+DAY.OLD,Dayforce Inc,Information Technology,1725057,2021-09-30,2025-12-31
+DD,DuPont de Nemours Inc,Industrials,1666700,2017-09-30,2026-09-30
+DD.OLD,E.I. du Pont de Nemours & Co.,Materials,30554,2016-09-30,2017-03-31
+DDOG,Datadog Inc,Information Technology,1561550,2025-09-30,2026-09-30
+DE,Deere & Co,Industrials,315189,2016-09-30,2026-09-30
+DECK,Deckers Outdoor Corp,Consumer Discretionary,910521,2024-03-31,2026-09-30
+DELL,Dell Technologies Inc,Information Technology,1571996,2024-09-30,2026-09-30
+DFS.OLD,Discover Financial Services,Financials,1393612,2016-09-30,2025-03-31
+DG,Dollar General Corp,Consumer Staples,29534,2016-09-30,2026-09-30
+DGX,Quest Diagnostics Inc,Health Care,1022079,2016-09-30,2026-09-30
+DHI,DR Horton Inc,Consumer Discretionary,882184,2016-09-30,2026-09-30
+DHR,Danaher Corp,Health Care,313616,2016-09-30,2026-09-30
+DIS,Walt Disney Co/The,Communication Services,1744489,2016-09-30,2026-09-30
+DISCA.OLD,Discovery Inc,Communication Services,1437107,2016-09-30,2022-03-31
+DISCK.OLD,Discovery Inc,Communication Services,1437107,2016-09-30,2022-03-31
+DISH.OLD,DISH Network Corp,Communication Services,1001082,2017-03-31,2023-03-31
+DLR,Digital Realty Trust Inc,Real Estate,1297996,2016-09-30,2026-09-30
+DLTR,Dollar Tree Inc,Consumer Staples,935703,2016-09-30,2026-09-30
+DNB.OLD,Dun & Bradstreet Corp.,Industrials,1115222,2016-09-30,2017-03-31
+DOC,Healthpeak Properties Inc,Real Estate,765880,2016-09-30,2026-09-30
+DOV,Dover Corp,Industrials,29905,2016-09-30,2026-09-30
+DOW,Dow Inc,Materials,1751788,2019-09-30,2026-09-30
+DOW.OLD,Dow Chemical Co.,Materials,29915,2016-09-30,2017-03-31
+DPZ,Domino's Pizza Inc,Consumer Discretionary,1286681,2020-06-30,2026-09-30
+DRE.OLD,Duke Realty Corp,Real Estate,783280,2017-09-30,2022-09-30
+DRI,Darden Restaurants Inc,Consumer Discretionary,940944,2016-09-30,2026-09-30
+DTE,DTE Energy Co,Utilities,936340,2016-09-30,2026-09-30
+DUK,Duke Energy Corp,Utilities,1326160,2016-09-30,2026-09-30
+DVA,DaVita Inc,Health Care,927066,2016-09-30,2026-09-30
+DVN,Devon Energy Corp,Energy,1090012,2016-09-30,2026-09-30
+DXC,DXC Technology Co,Information Technology,1688568,2017-09-30,2023-09-30
+DXCM,Dexcom Inc,Health Care,1093557,2020-06-30,2026-09-30
+EA.OLD,Electronic Arts Inc,Communication Services,712515,2016-09-30,2026-06-30
+EBAY,eBay Inc,Consumer Discretionary,1065088,2016-09-30,2026-09-30
+ECHO,EchoStar Corp,Communication Services,1415404,2026-03-31,2026-09-30
+ECL,Ecolab Inc,Materials,31462,2016-09-30,2026-09-30
+ED,Consolidated Edison Inc,Utilities,1047862,2016-09-30,2026-09-30
+EFX,Equifax Inc,Industrials,33185,2016-09-30,2026-09-30
+EG,Everest Group Ltd,Financials,1095073,2017-09-30,2026-09-30
+EIX,Edison International,Utilities,827052,2016-09-30,2026-09-30
+EL,Estee Lauder Cos Inc/The,Consumer Staples,1001250,2016-09-30,2026-09-30
+ELV,Elevance Health Inc,Health Care,1156039,2016-09-30,2026-09-30
+EMBC,Embecta Corp,Health Care,1872789,2022-06-30,2022-09-30
+EME,EMCOR Group Inc,Industrials,105634,2025-09-30,2026-09-30
+EMN,Eastman Chemical Co,Materials,915389,2016-09-30,2025-09-30
+EMR,Emerson Electric Co,Industrials,32604,2016-09-30,2026-09-30
+ENDPQ.OLD,Endo International PLC,Health Care,1593034,2016-09-30,2016-09-30
+ENPH,Enphase Energy Inc,Information Technology,1463101,2021-03-31,2025-06-30
+EOG,EOG Resources Inc,Energy,821189,2016-09-30,2026-09-30
+EPAM,EPAM Systems Inc,Information Technology,1352010,2021-12-31,2026-03-31
+EQIX,Equinix Inc,Real Estate,1101239,2016-09-30,2026-09-30
+EQT,EQT Corp,Energy,33213,2016-09-30,2026-09-30
+ERIE,Erie Indemnity Co,Financials,922621,2024-09-30,2026-09-30
+ES,Eversource Energy,Utilities,72741,2016-09-30,2026-09-30
+ESRX.OLD,Express Scripts Holding Co.,Health Care,1532063,2016-09-30,2018-09-30
+ESS,Essex Property Trust Inc,Real Estate,920522,2016-09-30,2026-09-30
+ETFC.OLD,E*TRADE Financial Corp,Financials,1015780,2016-09-30,2020-09-30
+ETN,Eaton Corp PLC,Industrials,1551182,2016-09-30,2026-09-30
+ETR,Entergy Corp,Utilities,65984,2016-09-30,2026-09-30
+ETSY,Etsy Inc,Consumer Discretionary,1370637,2020-09-30,2024-06-30
+EVHC.OLD,Envision Healthcare Corp.,Health Care,1678531,2017-03-31,2018-09-30
+EVRG,Evergy Inc,Utilities,1711269,2018-09-30,2026-09-30
+EW,Edwards Lifesciences Corp,Health Care,1099800,2016-09-30,2026-09-30
+EXC,Exelon Corp,Utilities,1109357,2016-09-30,2026-09-30
+EXE,Expand Energy Corp,Energy,895126,2025-03-31,2026-09-30
+EXPD,Expeditors International of Washington Inc,Industrials,746515,2016-09-30,2026-09-30
+EXPE,Expedia Group Inc,Consumer Discretionary,1324424,2016-09-30,2026-09-30
+EXR,Extra Space Storage Inc,Real Estate,1289490,2016-09-30,2026-09-30
+F,Ford Motor Co,Consumer Discretionary,37996,2016-09-30,2026-09-30
+FANG,Diamondback Energy Inc,Energy,1539838,2019-03-31,2026-09-30
+FAST,Fastenal Co,Industrials,815556,2016-09-30,2026-09-30
+FBIN,Fortune Brands Home & Security Inc,Industrials,1519751,2016-09-30,2022-09-30
+FCX,Freeport-McMoRan Inc,Materials,831259,2016-09-30,2026-09-30
+FDS,FactSet Research Systems Inc,Financials,1013237,2021-12-31,2026-09-30
+FDX,FedEx Corp,Industrials,1048911,2016-09-30,2026-09-30
+FDXF,Fedex Freight Holding Co Inc,Industrials,2082247,2026-06-30,2026-09-30
+FE,FirstEnergy Corp,Utilities,1031296,2016-09-30,2026-09-30
+FERG,Ferguson Enterprises Inc,Industrials,2011641,2026-09-30,2026-09-30
+FFIV,F5 Inc,Information Technology,1048695,2016-09-30,2026-09-30
+FICO,Fair Isaac Corp,Information Technology,814547,2023-03-31,2026-09-30
+FIS,Fidelity National Information Services Inc,Financials,1136893,2016-09-30,2026-09-30
+FISV,Fiserv Inc,Financials,798354,2016-09-30,2026-09-30
+FITB,Fifth Third Bancorp,Financials,35527,2016-09-30,2026-09-30
+FIX,Comfort Systems USA Inc,Industrials,1035983,2025-12-31,2026-09-30
+FL.OLD,"Foot Locker, Inc.",Consumer Discretionary,850209,2016-09-30,2019-03-31
+FLEX,Flex Ltd,Information Technology,866374,2026-06-30,2026-09-30
+FLIR.OLD,FLIR Systems Inc,Information Technology,354908,2016-09-30,2021-03-31
+FLR,Fluor Corp.,Industrials,1124198,2016-09-30,2019-03-31
+FLS,Flowserve Corp,Industrials,30625,2016-09-30,2020-12-31
+FMC,FMC Corp,Materials,37785,2016-09-30,2024-12-31
+FOX,Fox Corp,Communication Services,1754301,2019-03-31,2026-09-30
+FOX.OLD,"Twenty-First Century Fox, Inc. Class B",Communication Services,1308161,2016-09-30,2018-09-30
+FOXA,Fox Corp,Communication Services,1754301,2019-03-31,2026-09-30
+FOXA.OLD,"Twenty-First Century Fox, Inc. Class A",Communication Services,1308161,2016-09-30,2018-09-30
+FRCB,First Republic Bank/CA,Financials,,2019-03-31,2023-03-31
+FRT,Federal Realty Investment Trust,Real Estate,1901876,2016-09-30,2026-09-30
+FSLR,First Solar Inc,Information Technology,1274494,2016-09-30,2026-09-30
+FTI,TechnipFMC PLC,Energy,1681459,2016-09-30,2020-12-31
+FTNT,Fortinet Inc,Information Technology,1262039,2019-03-31,2026-09-30
+FTR.OLD,Frontier Communications Corp.,Communication Services,20520,2016-09-30,2016-09-30
+FTV,Fortive Corp,Industrials,1659166,2016-09-30,2026-09-30
+GAP,Gap Inc/The,Consumer Discretionary,39911,2016-09-30,2021-12-31
+GD,General Dynamics Corp,Industrials,40533,2016-09-30,2026-09-30
+GDDY,GoDaddy Inc,Information Technology,1609711,2024-06-30,2026-09-30
+GE,General Electric Co,Industrials,40545,2016-09-30,2026-09-30
+GEHC,GE HealthCare Technologies Inc,Health Care,1932393,2023-03-31,2026-09-30
+GEN,Gen Digital Inc,Information Technology,849399,2016-09-30,2026-09-30
+GEV,GE Vernova Inc,Industrials,1996810,2024-06-30,2026-09-30
+GGP.OLD,"GGP, Inc. REIT",Real Estate,1496048,2016-09-30,2018-03-31
+GILD,Gilead Sciences Inc,Health Care,882095,2016-09-30,2026-09-30
+GIS,General Mills Inc,Consumer Staples,40704,2016-09-30,2026-09-30
+GL,Globe Life Inc,Financials,320335,2016-09-30,2026-09-30
+GLW,Corning Inc,Information Technology,24741,2016-09-30,2026-09-30
+GM,General Motors Co,Consumer Discretionary,1467858,2016-09-30,2026-09-30
+GNRC,Generac Holdings Inc,Industrials,1474735,2021-03-31,2026-09-30
+GOOG,Alphabet Inc,Communication Services,1652044,2016-09-30,2026-09-30
+GOOGL,Alphabet Inc,Communication Services,1652044,2016-09-30,2026-09-30
+GPC,Genuine Parts Co,Consumer Discretionary,40987,2016-09-30,2026-09-30
+GPN,Global Payments Inc,Financials,1123360,2016-09-30,2026-09-30
+GRMN,Garmin Ltd,Consumer Discretionary,1121788,2016-09-30,2026-09-30
+GS,Goldman Sachs Group Inc/The,Financials,886982,2016-09-30,2026-09-30
+GT,Goodyear Tire & Rubber Co.,Consumer Discretionary,42582,2016-09-30,2018-09-30
+GWW,WW Grainger Inc,Industrials,277135,2016-09-30,2026-09-30
+HAL,Halliburton Co,Energy,45012,2016-09-30,2026-09-30
+HAR.OLD,"Harman International Industries, Inc.",Information Technology,800459,2016-09-30,2016-09-30
+HAS,Hasbro Inc,Consumer Discretionary,46080,2016-09-30,2026-09-30
+HBAN,Huntington Bancshares Inc/OH,Financials,49196,2016-09-30,2026-09-30
+HBI.OLD,Hanesbrands Inc,Consumer Discretionary,1359841,2016-09-30,2021-09-30
+HCA,HCA Healthcare Inc,Health Care,860730,2016-09-30,2026-09-30
+HD,Home Depot Inc/The,Consumer Discretionary,354950,2016-09-30,2026-09-30
+HES.OLD,Hess Corp,Energy,4447,2016-09-30,2025-06-30
+HFC.OLD,HollyFrontier Corp,Energy,48039,2018-09-30,2021-03-31
+HIG,Hartford Insurance Group Inc/The,Financials,874766,2016-09-30,2026-09-30
+HII,Huntington Ingalls Industries Inc,Industrials,1501585,2018-03-31,2026-09-30
+HLT,Hilton Worldwide Holdings Inc,Consumer Discretionary,1585689,2017-09-30,2026-09-30
+HOG,Harley-Davidson Inc,Consumer Discretionary,793952,2016-09-30,2020-03-31
+HOLX.OLD,Hologic Inc,Health Care,859737,2016-09-30,2026-03-31
+HON,Honeywell International Inc,Industrials,773840,2016-09-30,2026-09-30
+HONA,Honeywell Aerospace Inc,Industrials,2089271,2026-06-30,2026-09-30
+HOOD,Robinhood Markets Inc,Financials,1783879,2025-09-30,2026-09-30
+HP,Helmerich & Payne Inc,Energy,46765,2016-09-30,2020-03-31
+HPE,Hewlett Packard Enterprise Co,Information Technology,1645590,2016-09-30,2026-09-30
+HPQ,HP Inc,Information Technology,47217,2016-09-30,2026-09-30
+HRB,H&R Block Inc,Consumer Discretionary,12659,2016-09-30,2020-06-30
+HRL,Hormel Foods Corp,Consumer Staples,48465,2016-09-30,2026-09-30
+HSIC,Henry Schein Inc,Health Care,1000228,2016-09-30,2026-09-30
+HST,Host Hotels & Resorts Inc,Real Estate,1070750,2016-09-30,2026-09-30
+HSY,Hershey Co/The,Consumer Staples,47111,2016-09-30,2026-09-30
+HUBB,Hubbell Inc,Industrials,48898,2023-12-31,2026-09-30
+HUM,Humana Inc,Health Care,49071,2016-09-30,2026-09-30
+HWM,Howmet Aerospace Inc,Industrials,4281,2020-06-30,2026-09-30
+IBKR,Interactive Brokers Group Inc,Financials,1381197,2025-09-30,2026-09-30
+IBM,International Business Machines Corp,Information Technology,51143,2016-09-30,2026-09-30
+ICE,Intercontinental Exchange Inc,Financials,1571949,2016-09-30,2026-09-30
+IDXX,IDEXX Laboratories Inc,Health Care,874716,2017-03-31,2026-09-30
+IEX,IDEX Corp,Industrials,832101,2019-09-30,2026-09-30
+IFF,International Flavors & Fragrances Inc,Materials,51253,2016-09-30,2026-09-30
+ILMN,Illumina Inc,Health Care,1110803,2016-09-30,2026-09-30
+INCY,Incyte Corp,Health Care,879169,2017-03-31,2026-09-30
+INFO.OLD,IHS Markit Ltd,Communication Services,1598014,2017-09-30,2021-12-31
+INTC,Intel Corp,Information Technology,50863,2016-09-30,2026-09-30
+INTU,Intuit Inc,Information Technology,896878,2016-09-30,2026-09-30
+INVH,Invitation Homes Inc,Real Estate,1687229,2022-09-30,2026-09-30
+IP,International Paper Co,Materials,51434,2016-09-30,2026-09-30
+IPG.OLD,Interpublic Group of Cos Inc/The,Communication Services,51644,2016-09-30,2025-09-30
+IPGP,IPG Photonics Corp,Information Technology,1111928,2018-03-31,2022-03-31
+IQV,IQVIA Holdings Inc,Health Care,1478242,2018-03-31,2026-09-30
+IR,Ingersoll Rand Inc,Industrials,1699150,2020-03-31,2026-09-30
+IRM,Iron Mountain Inc,Real Estate,1020569,2016-09-30,2026-09-30
+ISRG,Intuitive Surgical Inc,Health Care,1035267,2016-09-30,2026-09-30
+IT,Gartner Inc,Information Technology,749251,2017-09-30,2026-09-30
+ITW,Illinois Tool Works Inc,Industrials,49826,2016-09-30,2026-09-30
+IVZ,Invesco Ltd,Financials,914208,2016-09-30,2026-09-30
+J,Jacobs Solutions Inc,Industrials,52988,2016-09-30,2026-09-30
+JBHT,JB Hunt Transport Services Inc,Industrials,728535,2016-09-30,2026-09-30
+JBL,Jabil Inc,Information Technology,898293,2023-12-31,2026-09-30
+JCI,Johnson Controls International plc,Industrials,833444,2016-09-30,2026-09-30
+JEF,"Jefferies Financial Group, Inc.",Financials,96223,2016-09-30,2019-03-31
+JKHY,Jack Henry & Associates Inc,Financials,779152,2019-03-31,2026-09-30
+JNJ,Johnson & Johnson,Health Care,200406,2016-09-30,2026-09-30
+JNPR.OLD,Juniper Networks Inc,Information Technology,1043604,2016-09-30,2025-06-30
+JPM,JPMorgan Chase & Co,Financials,19617,2016-09-30,2026-09-30
+JWN.OLD,Nordstrom Inc,Consumer Discretionary,72333,2016-09-30,2020-03-31
+K.OLD,Kellanova,Consumer Staples,55067,2016-09-30,2025-09-30
+KDP,Keurig Dr Pepper Inc,Consumer Staples,1418135,2016-09-30,2026-09-30
+KEY,KeyCorp,Financials,91576,2016-09-30,2026-09-30
+KEYS,Keysight Technologies Inc,Information Technology,1601046,2019-03-31,2026-09-30
+KHC,Kraft Heinz Co/The,Consumer Staples,1637459,2016-09-30,2026-09-30
+KIM,Kimco Realty Corp,Real Estate,879101,2016-09-30,2026-09-30
+KKR,KKR & Co Inc,Financials,1404912,2024-06-30,2026-09-30
+KLAC,KLA Corp,Information Technology,319201,2016-09-30,2026-09-30
+KMB,Kimberly-Clark Corp,Consumer Staples,55785,2016-09-30,2026-09-30
+KMI,Kinder Morgan Inc,Energy,1506307,2016-09-30,2026-09-30
+KMX,CarMax Inc,Consumer Discretionary,1170010,2016-09-30,2025-09-30
+KO,Coca-Cola Co/The,Consumer Staples,21344,2016-09-30,2026-09-30
+KR,Kroger Co/The,Consumer Staples,56873,2016-09-30,2026-09-30
+KSS,Kohl's Corp,Consumer Discretionary,885639,2016-09-30,2020-06-30
+KSU.OLD,Kansas City Southern,Industrials,54480,2016-09-30,2021-09-30
+KVUE.OLD,Kenvue Inc,Consumer Staples,1944048,2023-09-30,2026-09-30
+L,Loews Corp,Financials,60086,2016-09-30,2026-09-30
+LDOS,Leidos Holdings Inc,Industrials,1336920,2019-09-30,2026-09-30
+LEG.OLD,Leggett & Platt Inc,Consumer Discretionary,58492,2016-09-30,2021-09-30
+LEN,Lennar Corp,Consumer Discretionary,920760,2016-09-30,2026-09-30
+LH,Labcorp Holdings Inc,Health Care,920148,2016-09-30,2026-09-30
+LHX,L3Harris Technologies Inc,Industrials,202058,2016-09-30,2026-09-30
+LII,Lennox International Inc,Industrials,1069202,2024-12-31,2026-09-30
+LIN,Linde PLC,Materials,1707925,2016-09-30,2026-09-30
+LITE,Lumentum Holdings Inc,Information Technology,1633978,2026-03-31,2026-09-30
+LKQ,LKQ Corp,Consumer Discretionary,1065696,2016-09-30,2025-09-30
+LLL.OLD,"L3 Technologies, Inc.",Industrials,1039101,2016-09-30,2019-03-31
+LLTC.OLD,Linear Technology Corp.,Information Technology,791907,2016-09-30,2016-09-30
+LLY,Eli Lilly & Co,Health Care,59478,2016-09-30,2026-09-30
+LM.OLD,"Legg Mason, Inc.",Financials,,2016-09-30,2016-09-30
+LMT,Lockheed Martin Corp,Industrials,936468,2016-09-30,2026-09-30
+LNC,Lincoln National Corp,Financials,59558,2016-09-30,2023-06-30
+LNT,Alliant Energy Corp,Utilities,352541,2016-09-30,2026-09-30
+LOW,Lowe's Cos Inc,Consumer Discretionary,60667,2016-09-30,2026-09-30
+LRCX,Lam Research Corp,Information Technology,707549,2016-09-30,2026-09-30
+LULU,Lululemon Athletica Inc,Consumer Discretionary,1397187,2023-12-31,2026-09-30
+LUMN,Lumen Technologies Inc,Communication Services,18926,2016-09-30,2022-12-31
+LUV,Southwest Airlines Co,Industrials,92380,2016-09-30,2026-09-30
+LVLT.OLD,"Level 3 Communications, Inc.",Communication Services,794323,2016-09-30,2017-09-30
+LVS,Las Vegas Sands Corp,Consumer Discretionary,1300514,2019-12-31,2026-09-30
+LW,Lamb Weston Holdings Inc,Consumer Staples,1679273,2019-03-31,2025-12-31
+LYB,LyondellBasell Industries NV,Materials,1489393,2016-09-30,2026-09-30
+LYV,Live Nation Entertainment Inc,Communication Services,1335258,2019-12-31,2026-09-30
+M,Macy's Inc,Consumer Discretionary,794367,2016-09-30,2020-03-31
+MA,Mastercard Inc,Financials,1141391,2016-09-30,2026-09-30
+MAA,Mid-America Apartment Communities Inc,Real Estate,912595,2017-03-31,2026-09-30
+MAC,Macerich Co/The,Real Estate,912242,2016-09-30,2019-09-30
+MAR,Marriott International Inc/MD,Consumer Discretionary,1048286,2016-09-30,2026-09-30
+MAS,Masco Corp,Industrials,62996,2016-09-30,2026-09-30
+MAT,"Mattel, Inc.",Consumer Discretionary,63276,2016-09-30,2019-03-31
+MCD,McDonald's Corp,Consumer Discretionary,63908,2016-09-30,2026-09-30
+MCHP,Microchip Technology Inc,Information Technology,827054,2016-09-30,2026-09-30
+MCK,McKesson Corp,Health Care,927653,2016-09-30,2026-09-30
+MCO,Moody's Corp,Financials,1059556,2016-09-30,2026-09-30
+MDLZ,Mondelez International Inc,Consumer Staples,1103982,2016-09-30,2026-09-30
+MDT,Medtronic PLC,Health Care,1613103,2016-09-30,2026-09-30
+MET,MetLife Inc,Financials,1099219,2016-09-30,2026-09-30
+META,Meta Platforms Inc,Communication Services,1326801,2016-09-30,2026-09-30
+MGM,MGM Resorts International,Consumer Discretionary,789570,2017-09-30,2026-09-30
+MHK,Mohawk Industries Inc,Consumer Discretionary,851968,2016-09-30,2025-09-30
+MJN.OLD,Mead Johnson Nutrition Co.,Consumer Staples,1452575,2016-09-30,2017-03-31
+MKC,McCormick & Co Inc/MD,Consumer Staples,63754,2016-09-30,2026-09-30
+MKTX.OLD,MarketAxess Holdings Inc,Financials,1278021,2019-09-30,2025-06-30
+MLM,Martin Marietta Materials Inc,Materials,916076,2016-09-30,2026-09-30
+MMM,3M Co,Industrials,66740,2016-09-30,2026-09-30
+MNKKQ.OLD,Mallinckrodt PLC,Health Care,1567892,2016-09-30,2017-03-31
+MNST,Monster Beverage Corp,Consumer Staples,865752,2016-09-30,2026-09-30
+MO,Altria Group Inc,Consumer Staples,764180,2016-09-30,2026-09-30
+MOH,Molina Healthcare Inc,Health Care,1179929,2022-03-31,2025-12-31
+MON.OLD,Monsanto Co.,Materials,1110783,2016-09-30,2018-03-31
+MOS,Mosaic Co/The,Materials,1285785,2016-09-30,2026-09-30
+MPC,Marathon Petroleum Corp,Energy,1510295,2016-09-30,2026-09-30
+MPWR,Monolithic Power Systems Inc,Information Technology,1280452,2021-03-31,2026-09-30
+MRK,Merck & Co Inc,Health Care,310158,2016-09-30,2026-09-30
+MRNA,Moderna Inc,Health Care,1682852,2021-09-30,2026-09-30
+MRO.OLD,Marathon Oil Corp,Energy,101778,2016-09-30,2024-09-30
+MRSH,Marsh & McLennan Cos Inc,Financials,62709,2016-09-30,2026-09-30
+MRVL,Marvell Technology Inc,Information Technology,1835632,2026-06-30,2026-09-30
+MS,Morgan Stanley,Financials,895421,2016-09-30,2026-09-30
+MSCI,MSCI Inc,Financials,1408198,2018-09-30,2026-09-30
+MSFT,Microsoft Corp,Information Technology,789019,2016-09-30,2026-09-30
+MSI,Motorola Solutions Inc,Information Technology,68505,2016-09-30,2026-09-30
+MTB,M&T Bank Corp,Financials,36270,2016-09-30,2026-09-30
+MTCH,Match Group Inc,Communication Services,891103,2021-09-30,2025-12-31
+MTD,Mettler-Toledo International Inc,Health Care,1037646,2016-09-30,2026-09-30
+MU,Micron Technology Inc,Information Technology,723125,2016-09-30,2026-09-30
+MUR,Murphy Oil Corp.,Energy,717423,2016-09-30,2017-03-31
+MXIM.OLD,Maxim Integrated Products Inc,Information Technology,743316,2019-03-31,2021-06-30
+NAVI,Navient Corp.,Financials,1593538,2016-09-30,2018-03-31
+NBL.OLD,Noble Energy Inc,Energy,72207,2016-09-30,2020-09-30
+NCLH,Norwegian Cruise Line Holdings Ltd,Consumer Discretionary,1513761,2018-03-31,2026-09-30
+NDAQ,Nasdaq Inc,Financials,1120193,2016-09-30,2026-09-30
+NDSN,Nordson Corp,Industrials,72331,2022-03-31,2026-09-30
+NEE,NextEra Energy Inc,Utilities,753308,2016-09-30,2026-09-30
+NEM,Newmont Corp,Materials,1164727,2016-09-30,2026-09-30
+NFLX,Netflix Inc,Communication Services,1065280,2016-09-30,2026-09-30
+NFX.OLD,Newfield Exploration Co.,Energy,912750,2016-09-30,2018-09-30
+NI,NiSource Inc,Utilities,1111711,2016-09-30,2026-09-30
+NKE,NIKE Inc,Consumer Discretionary,320187,2016-09-30,2026-09-30
+NKTR,Nektar Therapeutics,Health Care,906709,2018-03-31,2019-09-30
+NLSN.OLD,Nielsen Holdings PLC,Financials,1492633,2016-09-30,2022-09-30
+NOC,Northrop Grumman Corp,Industrials,1133421,2016-09-30,2026-09-30
+NOV,NOV Inc,Energy,1021860,2016-09-30,2021-06-30
+NOW,ServiceNow Inc,Information Technology,1373715,2019-12-31,2026-09-30
+NRG,NRG Energy Inc,Utilities,1013871,2016-09-30,2026-09-30
+NSC,Norfolk Southern Corp,Industrials,702165,2016-09-30,2026-09-30
+NTAP,NetApp Inc,Information Technology,1002047,2016-09-30,2026-09-30
+NTRS,Northern Trust Corp,Financials,73124,2016-09-30,2026-09-30
+NUE,Nucor Corp,Materials,73309,2016-09-30,2026-09-30
+NVDA,NVIDIA Corp,Information Technology,1045810,2016-09-30,2026-09-30
+NVR,NVR Inc,Consumer Discretionary,906163,2019-09-30,2026-09-30
+NWL,Newell Brands Inc,Consumer Discretionary,814453,2016-09-30,2023-06-30
+NWS,News Corp,Communication Services,1564708,2016-09-30,2026-09-30
+NWSA,News Corp,Communication Services,1564708,2016-09-30,2026-09-30
+NXPI,NXP Semiconductors NV,Information Technology,1413447,2021-03-31,2026-09-30
+O,Realty Income Corp,Real Estate,726728,2016-09-30,2026-09-30
+ODFL,Old Dominion Freight Line Inc,Industrials,878927,2019-12-31,2026-09-30
+OGN.OLD,Organon & Co,Health Care,1821825,2021-06-30,2023-09-30
+OI,"Owens-Illinois, Inc.",Materials,812074,2016-09-30,2016-09-30
+OKE,ONEOK Inc,Energy,1039684,2016-09-30,2026-09-30
+OMC,Omnicom Group Inc,Communication Services,29989,2016-09-30,2026-09-30
+ON,ON Semiconductor Corp,Information Technology,1097864,2022-06-30,2026-09-30
+ORCL,Oracle Corp,Information Technology,1341439,2016-09-30,2026-09-30
+ORLY,O'Reilly Automotive Inc,Consumer Discretionary,898173,2016-09-30,2026-09-30
+OTIS,Otis Worldwide Corp,Industrials,1781335,2020-06-30,2026-09-30
+OXY,Occidental Petroleum Corp,Energy,797468,2016-09-30,2026-09-30
+P,Everpure Inc,Information Technology,1474432,2026-09-30,2026-09-30
+PANW,Palo Alto Networks Inc,Information Technology,1327567,2023-06-30,2026-09-30
+PAYC,Paycom Software Inc,Information Technology,1590955,2020-03-31,2025-12-31
+PAYX,Paychex Inc,Industrials,723531,2016-09-30,2026-09-30
+PBCT.OLD,People's United Financial Inc,Financials,1378946,2016-09-30,2022-03-31
+PBI,"Pitney Bowes, Inc.",Industrials,78814,2016-09-30,2016-09-30
+PCAR,PACCAR Inc,Industrials,75362,2016-09-30,2026-09-30
+PCG,PG&E Corp,Utilities,1004980,2016-09-30,2026-09-30
+PDCO.OLD,"Patterson Cos., Inc.",Health Care,891024,2016-09-30,2017-09-30
+PEG,Public Service Enterprise Group Inc,Utilities,788784,2016-09-30,2026-09-30
+PENN,Penn National Gaming Inc,Consumer Discretionary,921738,2021-03-31,2022-06-30
+PEP,PepsiCo Inc,Consumer Staples,77476,2016-09-30,2026-09-30
+PFE,Pfizer Inc,Health Care,78003,2016-09-30,2026-09-30
+PFG,Principal Financial Group Inc,Financials,1126328,2016-09-30,2026-09-30
+PG,Procter & Gamble Co/The,Consumer Staples,80424,2016-09-30,2026-09-30
+PGR,Progressive Corp/The,Financials,80661,2016-09-30,2026-09-30
+PH,Parker-Hannifin Corp,Industrials,76334,2016-09-30,2026-09-30
+PHM,PulteGroup Inc,Consumer Discretionary,822416,2016-09-30,2026-09-30
+PKG,Packaging Corp of America,Materials,75677,2017-09-30,2026-09-30
+PLD,Prologis Inc,Real Estate,1045609,2016-09-30,2026-09-30
+PLTR,Palantir Technologies Inc,Information Technology,1321655,2024-09-30,2026-09-30
+PM,Philip Morris International Inc,Consumer Staples,1413329,2016-09-30,2026-09-30
+PNC,PNC Financial Services Group Inc/The,Financials,713676,2016-09-30,2026-09-30
+PNR,Pentair PLC,Industrials,77360,2016-09-30,2026-09-30
+PNW,Pinnacle West Capital Corp,Utilities,764622,2016-09-30,2026-09-30
+PODD,Insulet Corp,Health Care,1145197,2023-03-31,2026-09-30
+POOL,Pool Corp,Consumer Discretionary,945841,2020-12-31,2026-03-31
+PPG,PPG Industries Inc,Materials,79879,2016-09-30,2026-09-30
+PPL,PPL Corp,Utilities,922224,2016-09-30,2026-09-30
+PRGO,Perrigo Co PLC,Health Care,1585364,2016-09-30,2021-06-30
+PRU,Prudential Financial Inc,Financials,1137774,2016-09-30,2026-09-30
+PSA,Public Storage,Real Estate,1393311,2016-09-30,2026-09-30
+PSX,Phillips 66,Energy,1534701,2016-09-30,2026-09-30
+PTC,PTC Inc,Information Technology,857005,2021-06-30,2026-09-30
+PVH,PVH Corp,Consumer Discretionary,78239,2016-09-30,2022-06-30
+PWR,Quanta Services Inc,Industrials,1050915,2016-09-30,2026-09-30
+PXD.OLD,Pioneer Natural Resources Co,Energy,1038357,2016-09-30,2024-03-31
+PYPL,PayPal Holdings Inc,Financials,1633917,2016-09-30,2026-09-30
+Q,Qnity Electronics Inc,Information Technology,2058873,2025-12-31,2026-09-30
+Q.OLD,"Quintiles IMS Holdings, Inc.",Health Care,1478242,2017-09-30,2017-09-30
+QCOM,QUALCOMM Inc,Information Technology,804328,2016-09-30,2026-09-30
+QRVO.OLD,Qorvo Inc,Information Technology,1604778,2016-09-30,2024-09-30
+R,"Ryder System, Inc.",Industrials,85961,2016-09-30,2017-03-31
+RAI.OLD,"Reynolds American, Inc.",Consumer Staples,1275283,2016-09-30,2017-03-31
+RAL,Ralliant Corp,Information Technology,,2025-06-30,2025-06-30
+RCL,Royal Caribbean Cruises Ltd,Consumer Discretionary,884887,2016-09-30,2026-09-30
+RDDT,Reddit Inc,Communication Services,1713445,2026-09-30,2026-09-30
+REG,Regency Centers Corp,Real Estate,910606,2017-03-31,2026-09-30
+REGN,Regeneron Pharmaceuticals Inc,Health Care,872589,2016-09-30,2026-09-30
+RF,Regions Financial Corp,Financials,1281761,2016-09-30,2026-09-30
+RHI,Robert Half Inc,Industrials,315213,2016-09-30,2024-03-31
+RHT.OLD,"Red Hat, Inc.",Information Technology,1087423,2016-09-30,2019-03-31
+RIG,"Transocean, Ltd.",Energy,1451505,2016-09-30,2017-03-31
+RJF,Raymond James Financial Inc,Financials,720005,2017-03-31,2026-09-30
+RL,Ralph Lauren Corp,Consumer Discretionary,1037038,2016-09-30,2026-09-30
+RMD,ResMed Inc,Health Care,943819,2017-09-30,2026-09-30
+ROK,Rockwell Automation Inc,Industrials,1024478,2016-09-30,2026-09-30
+ROL,Rollins Inc,Industrials,84839,2018-09-30,2026-09-30
+ROP,Roper Technologies Inc,Information Technology,882835,2016-09-30,2026-09-30
+ROST,Ross Stores Inc,Consumer Discretionary,745732,2016-09-30,2026-09-30
+RRC,Range Resources Corp.,Energy,315852,2016-09-30,2018-03-31
+RSG,Republic Services Inc,Industrials,1060391,2016-09-30,2026-09-30
+RTN.OLD,Raytheon Co,Industrials,1047122,2016-09-30,2020-03-31
+RTX,RTX Corp,Industrials,101829,2016-09-30,2026-09-30
+RVTY,Revvity Inc,Health Care,31791,2016-09-30,2026-09-30
+SBAC,SBA Communications Corp,Real Estate,1034054,2017-09-30,2026-09-30
+SBNY.OLD,Signature Bank/New York NY,Financials,,2021-12-31,2022-12-31
+SBUX,Starbucks Corp,Consumer Discretionary,829224,2016-09-30,2026-09-30
+SCG.OLD,SCANA Corp.,Utilities,754737,2016-09-30,2018-09-30
+SCHW,Charles Schwab Corp/The,Financials,316709,2016-09-30,2026-09-30
+SE.OLD,Spectra Energy Corp.,Energy,1373835,2016-09-30,2016-09-30
+SEDG,SolarEdge Technologies Inc,Information Technology,1419612,2021-12-31,2023-09-30
+SEE.OLD,Sealed Air Corp,Materials,1012100,2016-09-30,2023-09-30
+SHW,Sherwin-Williams Co/The,Materials,89800,2016-09-30,2026-09-30
+SIG,"Signet Jewelers, Ltd.",Consumer Discretionary,832988,2016-09-30,2017-09-30
+SIVB.OLD,SVB Financial Group,Financials,719739,2018-03-31,2022-12-31
+SJM,J M Smucker Co/The,Consumer Staples,91419,2016-09-30,2026-09-30
+SKYD,Paramount Skydance Corp,Communication Services,2041610,2016-09-30,2026-09-30
+SLB,SLB Ltd,Energy,87347,2016-09-30,2026-09-30
+SLG,SL Green Realty Corp,Real Estate,1040971,2016-09-30,2020-12-31
+SMCI,Super Micro Computer Inc,Information Technology,1375365,2024-03-31,2026-09-30
+SNA,Snap-on Inc,Industrials,91440,2016-09-30,2026-09-30
+SNDK,Sandisk Corp,Information Technology,2023554,2025-12-31,2026-09-30
+SNI.OLD,"Scripps Networks Interactive, Inc. Class A",Communication Services,1430602,2016-09-30,2017-09-30
+SNPS,Synopsys Inc,Information Technology,883241,2017-03-31,2026-09-30
+SO,Southern Co/The,Utilities,92122,2016-09-30,2026-09-30
+SOLV,Solventum Corp,Health Care,1964738,2024-06-30,2026-09-30
+SPG,Simon Property Group Inc,Real Estate,1063761,2016-09-30,2026-09-30
+SPGI,S&P Global Inc,Financials,64040,2016-09-30,2026-09-30
+SPLS.OLD,"Staples, Inc.",Consumer Discretionary,791519,2016-09-30,2017-03-31
+SRCL.OLD,"Stericycle, Inc.",Industrials,861878,2016-09-30,2018-09-30
+SRE,Sempra,Utilities,1032208,2016-09-30,2026-09-30
+STE,STERIS PLC,Health Care,1757898,2019-12-31,2026-09-30
+STI.OLD,SunTrust Banks Inc,Financials,750556,2016-09-30,2019-09-30
+STJ.OLD,"St. Jude Medical, Inc.",Health Care,203077,2016-09-30,2016-09-30
+STLD,Steel Dynamics Inc,Materials,1022671,2022-12-31,2026-09-30
+STT,State Street Corp,Financials,93751,2016-09-30,2026-09-30
+STX,Seagate Technology Holdings PLC,Information Technology,1137789,2016-09-30,2026-09-30
+STZ,Constellation Brands Inc,Consumer Staples,16918,2016-09-30,2026-09-30
+SW,Smurfit Westrock PLC,Materials,2005951,2024-09-30,2026-09-30
+SWK,Stanley Black & Decker Inc,Industrials,93556,2016-09-30,2026-09-30
+SWKS,Skyworks Solutions Inc,Information Technology,4127,2016-09-30,2026-09-30
+SWN.OLD,Southwestern Energy Co.,Energy,7332,2016-09-30,2017-03-31
+SYF,Synchrony Financial,Financials,1601712,2016-09-30,2026-09-30
+SYK,Stryker Corp,Health Care,310764,2016-09-30,2026-09-30
+SYY,Sysco Corp,Consumer Staples,96021,2016-09-30,2026-09-30
+T,AT&T Inc,Communication Services,732717,2016-09-30,2026-09-30
+TAP,Molson Coors Beverage Co,Consumer Staples,24545,2016-09-30,2026-06-30
+TDC,Teradata Corp.,Information Technology,816761,2016-09-30,2017-03-31
+TDG,TransDigm Group Inc,Industrials,1260221,2016-09-30,2026-09-30
+TDY,Teledyne Technologies Inc,Information Technology,1094285,2020-06-30,2026-09-30
+TECH.OLD,Bio-Techne Corp,Health Care,842023,2021-09-30,2026-09-30
+TEL,TE Connectivity PLC,Information Technology,1385157,2016-09-30,2026-09-30
+TER,Teradyne Inc,Information Technology,97210,2020-09-30,2026-09-30
+TFC,Truist Financial Corp,Financials,92230,2016-09-30,2026-09-30
+TFX,Teleflex Inc,Health Care,96943,2019-03-31,2024-12-31
+TGNA.OLD,"TEGNA, Inc.",Communication Services,39899,2016-09-30,2017-03-31
+TGT,Target Corp,Consumer Staples,27419,2016-09-30,2026-09-30
+TIF.OLD,Tiffany & Co,Consumer Discretionary,98246,2016-09-30,2020-12-31
+TJX,TJX Cos Inc/The,Consumer Discretionary,109198,2016-09-30,2026-09-30
+TKO,TKO Group Holdings Inc,Communication Services,1973266,2025-03-31,2026-09-30
+TMO,Thermo Fisher Scientific Inc,Health Care,97745,2016-09-30,2026-09-30
+TMUS,T-Mobile US Inc,Communication Services,1283699,2019-09-30,2026-09-30
+TPL,Texas Pacific Land Corp,Energy,1811074,2024-12-31,2026-09-30
+TPR,Tapestry Inc,Consumer Discretionary,1116132,2016-09-30,2026-09-30
+TRGP,Targa Resources Corp,Energy,1389170,2022-12-31,2026-09-30
+TRIP,TripAdvisor Inc,Communication Services,1526520,2016-09-30,2019-09-30
+TRMB,Trimble Inc,Information Technology,864749,2021-03-31,2026-09-30
+TROW,T Rowe Price Group Inc,Financials,1113169,2016-09-30,2026-09-30
+TRV,Travelers Cos Inc/The,Financials,86312,2016-09-30,2026-09-30
+TSCO,Tractor Supply Co,Consumer Discretionary,916365,2016-09-30,2026-09-30
+TSLA,Tesla Inc,Consumer Discretionary,1318605,2020-12-31,2026-09-30
+TSN,Tyson Foods Inc,Consumer Staples,100493,2016-09-30,2026-09-30
+TSO.OLD,Tesoro Corp.,Energy,50104,2016-09-30,2017-03-31
+TSS.OLD,"Total System Services, Inc.",Information Technology,721683,2016-09-30,2019-03-31
+TT,Trane Technologies PLC,Industrials,1466258,2016-09-30,2026-09-30
+TTD,Trade Desk Inc/The,Communication Services,1671933,2025-09-30,2026-06-30
+TTWO,Take-Two Interactive Software Inc,Communication Services,946581,2018-03-31,2026-09-30
+TWTR.OLD,Twitter Inc,Communication Services,1418091,2018-09-30,2022-09-30
+TWX.OLD,"Time Warner, Inc.",Communication Services,1105705,2016-09-30,2018-03-31
+TXN,Texas Instruments Inc,Information Technology,97476,2016-09-30,2026-09-30
+TXT,Textron Inc,Industrials,217346,2016-09-30,2026-09-30
+TYL,Tyler Technologies Inc,Information Technology,860731,2020-06-30,2026-09-30
+UA,Under Armour Inc,Consumer Discretionary,1336917,2016-09-30,2022-03-31
+UAA,Under Armour Inc,Consumer Discretionary,1336917,2016-09-30,2022-03-31
+UAL,United Airlines Holdings Inc,Industrials,100517,2016-09-30,2026-09-30
+UBER,Uber Technologies Inc,Industrials,1543151,2023-12-31,2026-09-30
+UDR,UDR Inc,Real Estate,74208,2016-09-30,2026-09-30
+UHS,Universal Health Services Inc,Health Care,352915,2016-09-30,2026-09-30
+ULTA,Ulta Beauty Inc,Consumer Discretionary,1403568,2016-09-30,2026-09-30
+UNH,UnitedHealth Group Inc,Health Care,731766,2016-09-30,2026-09-30
+UNM,Unum Group,Financials,5513,2016-09-30,2021-06-30
+UNP,Union Pacific Corp,Industrials,100885,2016-09-30,2026-09-30
+UPS,United Parcel Service Inc,Industrials,1090727,2016-09-30,2026-09-30
+URBN,"Urban Outfitters, Inc.",Consumer Discretionary,912615,2016-09-30,2016-09-30
+URI,United Rentals Inc,Industrials,1067701,2016-09-30,2026-09-30
+USB,US Bancorp,Financials,36104,2016-09-30,2026-09-30
+V,Visa Inc,Financials,1403161,2016-09-30,2026-09-30
+VAR.OLD,Varian Medical Systems Inc,Health Care,203527,2016-09-30,2021-03-31
+VEEV,Veeva Systems Inc,Health Care,1393052,2026-06-30,2026-09-30
+VFC,VF Corp,Consumer Discretionary,103379,2016-09-30,2024-03-31
+VIAB.OLD,Viacom Inc,Communication Services,1339947,2016-09-30,2019-09-30
+VICI,VICI Properties Inc,Real Estate,1705696,2022-06-30,2026-09-30
+VLO,Valero Energy Corp,Energy,1035002,2016-09-30,2026-09-30
+VLTO,Veralto Corp,Industrials,1967680,2023-12-31,2026-09-30
+VMC,Vulcan Materials Co,Materials,1396009,2016-09-30,2026-09-30
+VMRK,Vivmark Residential,Real Estate,906107,2016-09-30,2026-09-30
+VNO,Vornado Realty Trust,Real Estate,899689,2016-09-30,2022-12-31
+VNT,Vontier Corp,Information Technology,1786842,2020-12-31,2023-03-31
+VRSK,Verisk Analytics Inc,Industrials,1442145,2016-09-30,2026-09-30
+VRSN,VeriSign Inc,Information Technology,1014473,2016-09-30,2026-09-30
+VRT,Vertiv Holdings Co,Industrials,1674101,2026-03-31,2026-09-30
+VRTX,Vertex Pharmaceuticals Inc,Health Care,875320,2016-09-30,2026-09-30
+VST,Vistra Corp,Utilities,1692819,2024-06-30,2026-09-30
+VTR,Ventas Inc,Real Estate,740260,2016-09-30,2026-09-30
+VTRS,Viatris Inc,Health Care,1792044,2016-09-30,2026-09-30
+VZ,Verizon Communications Inc,Communication Services,732712,2016-09-30,2026-09-30
+WAB,Westinghouse Air Brake Technologies Corp,Industrials,943452,2019-03-31,2026-09-30
+WAT,Waters Corp,Health Care,1000697,2016-09-30,2026-09-30
+WBA.OLD,Walgreens Boots Alliance Inc,Health Care,1618921,2016-09-30,2025-06-30
+WBD.OLD,Warner Bros Discovery Inc,Communication Services,1437107,2022-06-30,2026-09-30
+WCG.OLD,WellCare Health Plans Inc,Health Care,1279363,2018-09-30,2019-12-31
+WDAY,Workday Inc,Information Technology,1327811,2024-12-31,2026-09-30
+WDC,Western Digital Corp,Information Technology,106040,2016-09-30,2026-09-30
+WEC,WEC Energy Group Inc,Utilities,783325,2016-09-30,2026-09-30
+WELL,Welltower Inc,Real Estate,766704,2016-09-30,2026-09-30
+WFC,Wells Fargo & Co,Financials,72971,2016-09-30,2026-09-30
+WFM.OLD,"Whole Foods Market, Inc.",Consumer Staples,865436,2016-09-30,2017-03-31
+WHR,Whirlpool Corp,Consumer Discretionary,106640,2016-09-30,2023-12-31
+WM,Waste Management Inc,Industrials,823768,2016-09-30,2026-09-30
+WMB,Williams Cos Inc/The,Energy,107263,2016-09-30,2026-09-30
+WMT,Walmart Inc,Consumer Staples,104169,2016-09-30,2026-09-30
+WRB,W R Berkley Corp,Financials,11544,2019-12-31,2026-09-30
+WRK.OLD,Westrock Co,Materials,1732845,2016-09-30,2024-06-30
+WSM,Williams-Sonoma Inc,Consumer Discretionary,719955,2025-03-31,2026-09-30
+WST,West Pharmaceutical Services Inc,Health Care,105770,2020-06-30,2026-09-30
+WTW,Willis Towers Watson PLC,Financials,1140536,2016-09-30,2026-09-30
+WU,Western Union Co/The,Financials,1365135,2016-09-30,2021-09-30
+WY,Weyerhaeuser Co,Real Estate,106535,2016-09-30,2026-09-30
+WYND.OLD,Wyndham Worldwide Corp.,Consumer Discretionary,1361658,2016-09-30,2018-03-31
+WYNN,Wynn Resorts Ltd,Consumer Discretionary,1174922,2016-09-30,2026-09-30
+XEC.OLD,Cimarex Energy Co,Energy,1168054,2016-09-30,2019-12-31
+XEL,Xcel Energy Inc,Utilities,72903,2016-09-30,2026-09-30
+XL.OLD,"XL Group, Ltd.",Financials,875159,2016-09-30,2018-03-31
+XLNX.OLD,Xilinx Inc,Information Technology,743988,2016-09-30,2021-12-31
+XOM,ExxonMobil Holdings Corp,Energy,2115436,2016-09-30,2026-09-30
+XRAY,DENTSPLY SIRONA Inc,Health Care,818479,2016-09-30,2024-03-31
+XRX,Xerox Holdings Corp,Information Technology,1770450,2016-09-30,2020-12-31
+XYL,Xylem Inc/NY,Industrials,1524472,2016-09-30,2026-09-30
+XYZ,Block Inc,Financials,1512673,2025-09-30,2026-09-30
+YHOO.OLD,"Yahoo!, Inc.",Industrials,1011006,2016-09-30,2017-03-31
+YUM,Yum! Brands Inc,Consumer Discretionary,1041061,2016-09-30,2026-09-30
+ZBH,Zimmer Biomet Holdings Inc,Health Care,1136869,2016-09-30,2026-09-30
+ZBRA,Zebra Technologies Corp,Information Technology,877212,2019-12-31,2026-09-30
+ZION,Zions Bancorp NA,Financials,109380,2016-09-30,2023-12-31
+ZTS,Zoetis Inc,Health Care,1555280,2016-09-30,2026-09-30

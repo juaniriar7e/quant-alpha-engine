@@ -65,3 +65,8 @@ def ensure_v6_inputs(db_path: Path = DEFAULT_DB_PATH) -> None:
     sp500_edgar.ingest_sp500_edgar(db_path=db_path)
     if _sp500_coverage(db_path) < MIN_SP500_COVERAGE:
         raise RuntimeError("SEC EDGAR returned fundamentals for too few S&P 500 companies; try again later.")
+
+
+def ensure_v7_inputs(db_path: Path = DEFAULT_DB_PATH) -> None:
+    """V7 needs the V6 tables; the history of past members ships with the app (`quant_engine/reference`)."""
+    ensure_v6_inputs(db_path)

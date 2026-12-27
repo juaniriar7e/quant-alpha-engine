@@ -7,7 +7,7 @@
 - **Tx Cost:** `10 bps`/side | `vol_63d <= 65%` | `max_per_sector=3` | `15%` Ledoit-Wolf Vol Target
 - **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)
 
-> **Survivorship Bias Caveat:** this backtest uses today's S&P 500 members (plus selected ADRs) for the whole period, so V5/V6 returns are biased upward versus `SPY_BuyHold`.
+> **Survivorship Bias Caveat:** this backtest uses today's S&P 500 members (plus selected ADRs) for the whole period, so V5/V6 returns are biased upward versus `SPY_BuyHold`. With the real historical members (measured in December 2026) the same rules returned 7.51% (Sharpe 0.47) for V6 and 8.24% (0.52) for V5. V7 has no such bias.
 
 | Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |
 | :--- | :---: | :---: | :---: | :---: | :---: |
