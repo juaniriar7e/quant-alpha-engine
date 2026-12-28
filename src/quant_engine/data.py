@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import time
+from collections.abc import Sequence
 from pathlib import Path
 
 import httpx
@@ -16,54 +18,60 @@ from quant_engine.storage import DEFAULT_DB_PATH, save_macro_to_duckdb, save_pri
 FRED_CSV_URL = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"
 
 
+def download_yahoo(
+    tickers: Sequence[str], start: str, end: str | None = None, attempts: int = 3
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split- and dividend-adjusted closes, and volumes, as dates x tickers. Tickers without prices are left out.
+
+    Yahoo sometimes skips a few tickers of a batch, mostly on shared servers, so those are requested again. No price of
+    an unfinished day is returned.
+    """
+    end = end or (last_completed_session() + pd.Timedelta(days=1)).date().isoformat()
+    closes: list[pd.DataFrame] = []
+    volumes: list[pd.DataFrame] = []
+    missing = list(tickers)
+    for attempt in range(attempts):
+        if attempt:
+            print(f"[YAHOO] No prices for {', '.join(missing[:10])} ({len(missing)} in total); trying again.")
+            time.sleep(4.0 * attempt)
+        raw = yf.download(missing, start=start, end=end, auto_adjust=True, progress=False, threads=4 if attempt else True)
+        if not raw.empty:
+            close = raw["Close"].apply(pd.to_numeric, errors="coerce").dropna(axis=1, how="all")
+            closes.append(close)
+            volumes.append(raw["Volume"].reindex(columns=close.columns))
+            missing = [t for t in missing if t not in close.columns]
+        if not missing:
+            break
+    if not closes:
+        return pd.DataFrame(), pd.DataFrame()
+    return pd.concat(closes, axis=1).sort_index(), pd.concat(volumes, axis=1).sort_index()
+
+
+def yahoo_rows(close: pd.DataFrame, volume: pd.DataFrame) -> pd.DataFrame:
+    """The result of `download_yahoo` as rows of trade_date, ticker, adj_close, volume."""
+    frames = [
+        pd.DataFrame(
+            {
+                "trade_date": prices.index,
+                "ticker": ticker,
+                "adj_close": prices.to_numpy(dtype=float),
+                "volume": pd.to_numeric(volume[ticker], errors="coerce").reindex(prices.index).fillna(0.0).to_numpy(dtype=float),
+            }
+        )
+        for ticker, prices in ((t, close[t].dropna()) for t in close.columns)
+    ]
+    return pd.concat(frames, ignore_index=True)
+
+
 def fetch_etf_prices(
     tickers: tuple[str, ...] = FULL_UNIVERSE,
     start_date: str = "2010-01-01",
 ) -> pd.DataFrame:
     """Download split- and dividend-adjusted daily ETF prices via yfinance."""
-    raw = yf.download(
-        tickers=list(tickers),
-        start=start_date,
-        end=(last_completed_session() + pd.Timedelta(days=1)).date().isoformat(),  # no unfinished day
-        auto_adjust=True,
-        progress=False,
-        threads=True,
-    )
-    if raw.empty:
-        raise RuntimeError("yfinance returned empty DataFrame for ETF universe.")
-
-    records: list[pd.DataFrame] = []
-    if isinstance(raw.columns, pd.MultiIndex):
-        close_df = raw["Close"]
-        vol_df = raw["Volume"] if "Volume" in raw.columns.get_level_values(0) else None
-        for ticker in tickers:
-            if ticker not in close_df.columns:
-                continue
-            sub = pd.DataFrame(
-                {
-                    "trade_date": close_df.index,
-                    "ticker": ticker,
-                    "adj_close": pd.to_numeric(close_df[ticker], errors="coerce").values,
-                    "volume": (
-                        pd.to_numeric(vol_df[ticker], errors="coerce").values
-                        if vol_df is not None and ticker in vol_df.columns
-                        else 0.0
-                    ),
-                }
-            ).dropna(subset=["adj_close"])
-            records.append(sub)
-    else:
-        sub = pd.DataFrame(
-            {
-                "trade_date": raw.index,
-                "ticker": tickers[0],
-                "adj_close": pd.to_numeric(raw["Close"], errors="coerce").values,
-                "volume": pd.to_numeric(raw.get("Volume", 0.0), errors="coerce").values,
-            }
-        ).dropna(subset=["adj_close"])
-        records.append(sub)
-
-    prices = pd.concat(records, ignore_index=True)
+    close, volume = download_yahoo(tickers, start_date)
+    if close.empty:
+        raise RuntimeError("Yahoo returned no ETF prices; try again later.")
+    prices = yahoo_rows(close[[t for t in tickers if t in close.columns]], volume)
     missing = sorted(set(tickers) - set(prices["ticker"]))
     if missing:
         raise RuntimeError(f"Yahoo returned no prices for {', '.join(missing)}, so the stored prices were kept; try again later.")

@@ -156,7 +156,7 @@ def test_companies_that_leave_keep_their_prices(
 ) -> None:
     db = tmp_path / "q.duckdb"
     iu.update_index_members(db)
-    monkeypatch.setattr(iu.yf, "download", lambda *_a, **_k: pd.DataFrame())  # Yahoo no longer has it
+    monkeypatch.setattr(iu, "download_yahoo", lambda *_a, **_k: (pd.DataFrame(), pd.DataFrame()))  # Yahoo no longer has it
     reference = history.load_reference_prices(db)
     calendar = reference.index.union(LATER)
     app_table = pd.DataFrame({t: 1.0 for t in {*history.load_members(db)["ticker"], "NEWCO"} - {"MMM"}}, index=calendar)

@@ -23,8 +23,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
+from quant_engine.data import download_yahoo
 from quant_engine.edgar_client import DIVIDEND_TAGS, SEC_HEADERS, SEC_TICKERS_URL, fetch_facts
 from quant_engine.market_calendar import last_completed_session
 from quant_engine.sp500_universe import fetch_sp500_constituents
@@ -345,8 +345,7 @@ def update_departed_members(calendar: pd.DatetimeIndex, covered: set[str], db_pa
     empty = pd.Series(dtype=float, index=pd.DatetimeIndex([]))
     found: dict[str, pd.Series] = {}
     if departed:
-        raw = yf.download(departed, start="2015-01-01", auto_adjust=True, progress=False, threads=True)
-        close = raw["Close"] if not raw.empty else pd.DataFrame()
+        close, _ = download_yahoo(departed, "2015-01-01", attempts=2)  # many no longer exist there
         for ticker in departed:
             source = close[ticker].dropna() if ticker in close.columns else empty
             known = reference[ticker] if ticker in reference.columns else empty

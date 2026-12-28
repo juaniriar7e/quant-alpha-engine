@@ -165,14 +165,36 @@ def test_a_partial_macro_download_keeps_what_is_stored(tmp_path: Path) -> None:
     assert wide["BAMLH0A0HYM2"].iloc[0] == 3.4
 
 
+def _fake_yahoo(monkeypatch: pytest.MonkeyPatch, answers: list[set[str]]) -> list[list[str]]:
+    """Yahoo returns prices only for the tickers in each answer. Returns the list of requests, filled as they arrive."""
+    requests: list[list[str]] = []
+
+    def download(tickers: list[str], **_kwargs: object) -> pd.DataFrame:
+        requests.append(list(tickers))
+        answer = answers[min(len(requests), len(answers)) - 1]
+        columns = pd.MultiIndex.from_product([["Close", "Volume"], tickers])
+        raw = pd.DataFrame(1.0, index=pd.bdate_range("2026-12-01", periods=3), columns=columns)
+        for ticker in set(tickers) - answer:
+            raw[("Close", ticker)] = np.nan
+        return raw
+
+    monkeypatch.setattr(data.yf, "download", download)
+    monkeypatch.setattr(data.time, "sleep", lambda _: None)
+    return requests
+
+
+def test_tickers_that_yahoo_skips_are_requested_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    requests = _fake_yahoo(monkeypatch, [{"SPY", "SHY"}, {"XLP"}])
+    prices = data.fetch_etf_prices(("SPY", "SHY", "XLP"))
+    assert requests == [["SPY", "SHY", "XLP"], ["XLP"]]  # only the one that was skipped
+    assert prices.groupby("ticker").size().to_dict() == {"SPY": 3, "SHY": 3, "XLP": 3}
+
+
 def test_a_partial_price_download_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    days = pd.bdate_range("2026-12-01", periods=3)
-    columns = pd.MultiIndex.from_product([["Close", "Volume"], ["SPY", "SHY"]])
-    raw = pd.DataFrame(1.0, index=days, columns=columns)
-    raw[("Close", "SHY")] = np.nan
-    monkeypatch.setattr(data.yf, "download", lambda **_k: raw)
+    requests = _fake_yahoo(monkeypatch, [{"SPY"}])
     with pytest.raises(RuntimeError, match="no prices for SHY"):
         data.fetch_etf_prices(("SPY", "SHY"))
+    assert len(requests) == 3
 
 
 def test_read_wide_equals_pivot() -> None:
