@@ -11,9 +11,13 @@ same `period_end` while a 10-K reports 12 months, so raw values are not comparab
 from __future__ import annotations
 
 import json
+import re
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -22,9 +26,12 @@ import duckdb
 import pandas as pd
 import yfinance as yf
 
+from quant_engine.market_calendar import last_completed_session
 from quant_engine.storage import DEFAULT_DB_PATH, _connect
 
-EQUITY_UNIVERSE: tuple[str, ...] = (
+# Today's hand-picked large caps. Only used to measure how much choosing winners in hindsight inflates a backtest: the
+# strategies use `sp500_history.v4_universe_as_of`, the largest companies on each date.
+HINDSIGHT_UNIVERSE: tuple[str, ...] = (
     "AAPL",
     "MSFT",
     "NVDA",
@@ -61,12 +68,18 @@ EQUITY_TAGS: tuple[str, ...] = (
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
 )
+OCF_TAGS: tuple[str, ...] = (
+    "NetCashProvidedByUsedInOperatingActivities",
+    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+)
+DIVIDEND_TAGS: tuple[str, ...] = ("CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid")
 REVENUE_TAGS: tuple[str, ...] = (
     "Revenues",
     "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueNet",
 )
+FACT_TAGS = (*NET_INCOME_TAGS, *REVENUE_TAGS, *EQUITY_TAGS, *OCF_TAGS, *DIVIDEND_TAGS, "OperatingIncomeLoss", "Assets")
 VALID_FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
 
 # TTM ratios live in their own table so ratios cached before the TTM fix are never read again.
@@ -81,6 +94,36 @@ def _http_get_json(url: str) -> dict[str, Any]:
     req = urllib.request.Request(url, headers=SEC_HEADERS)
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def read_facts(text: str) -> dict[str, Any]:
+    """The `FACT_TAGS` of a companyfacts file. The rest, hundreds of concepts per company, is never decoded."""
+    found: dict[str, Any] = {}
+    start = text.find('"us-gaap":')
+    if start >= 0:
+        decoder = json.JSONDecoder()
+        for tag in FACT_TAGS:
+            key = re.compile(rf'"{tag}":\s*').search(text, start)  # never inside a text value: quotes are escaped there
+            if key:
+                found[tag] = decoder.raw_decode(text, key.end())[0]
+    return {"facts": {"us-gaap": found}}
+
+
+def fetch_facts(cik: int, attempts: int = 3) -> dict[str, Any]:
+    """Download companyfacts, retrying transient failures (404 means the company has none)."""
+    req = urllib.request.Request(SEC_FACTS_URL_TMPL.format(cik=cik), headers=SEC_HEADERS)
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return read_facts(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 or attempt == attempts:
+                raise
+        except OSError:
+            if attempt == attempts:
+                raise
+        time.sleep(2.0 * attempt)
+    raise AssertionError("unreachable")
 
 
 def fetch_ticker_to_cik() -> dict[str, int]:
@@ -120,8 +163,8 @@ def _extract_us_gaap_series(
                 continue
             rows.append(
                 {
-                    "period_end": pd.to_datetime(end),
-                    "filed_date": pd.to_datetime(filed),
+                    "period_end": end,
+                    "filed_date": filed,
                     "form": form,
                     "val": float(val),
                     "tag": tag,
@@ -130,6 +173,8 @@ def _extract_us_gaap_series(
     if not rows:
         return pd.DataFrame(columns=["period_end", "filed_date", "form", "val"])
     df = pd.DataFrame(rows)
+    for col in ("period_end", "filed_date"):
+        df[col] = pd.to_datetime(df[col], format="%Y-%m-%d")
     df = df.sort_values(["filed_date", "period_end"], kind="stable").drop_duplicates(
         subset=["period_end", "filed_date", "form"], keep="first"
     )
@@ -276,29 +321,26 @@ def parse_company_fundamentals(ticker: str, facts: dict[str, Any]) -> pd.DataFra
     return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
 
 
-def fetch_and_save_sec_fundamentals(
-    tickers: tuple[str, ...] = EQUITY_UNIVERSE,
-    db_path: Path = DEFAULT_DB_PATH,
-) -> int:
+def fetch_and_save_sec_fundamentals(tickers: Sequence[str], db_path: Path = DEFAULT_DB_PATH) -> int:
     """Download SEC EDGAR companyfacts for `tickers` and save to DuckDB."""
     print(f"[EDGAR] Fetching ticker->CIK mapping from {SEC_TICKERS_URL}...")
     cik_map = fetch_ticker_to_cik()
-    frames: list[pd.DataFrame] = []
 
-    for ticker in tickers:
-        cik = cik_map.get(ticker)
+    def fetch(ticker: str) -> pd.DataFrame | None:
+        cik = cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
         if cik is None:
             print(f"[EDGAR] Warning: CIK not found for {ticker}, skipping.")
-            continue
-        url = SEC_FACTS_URL_TMPL.format(cik=cik)
+            return None
         try:
-            facts = _http_get_json(url)
-            df = parse_company_fundamentals(ticker, facts)
-            frames.append(df)
-            print(f"[EDGAR] {ticker} (CIK {cik:010d}): {len(df)} filing rows")
+            return parse_company_fundamentals(ticker, fetch_facts(cik))
         except Exception as exc:
-            print(f"[EDGAR] Error fetching {ticker} ({url}): {exc}")
-        time.sleep(0.15)
+            print(f"[EDGAR] Error fetching {ticker} (CIK {cik:010d}): {exc}")
+            return None
+        finally:
+            time.sleep(0.3)  # with 4 downloads at a time, stays under the SEC limit of 10 requests per second
+
+    with ThreadPoolExecutor(4) as pool:
+        frames = [df for df in pool.map(fetch, tickers) if df is not None]
 
     if not frames:
         raise RuntimeError("No SEC EDGAR fundamentals fetched.")
@@ -331,17 +373,17 @@ def fetch_and_save_sec_fundamentals(
 
 
 def fetch_and_save_equity_prices(
-    tickers: tuple[str, ...] = EQUITY_UNIVERSE,
+    tickers: Sequence[str],
     start: str = "2010-01-01",
     end: str | None = None,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> int:
-    """Download split/dividend-adjusted daily prices for EQUITY_UNIVERSE and save to DuckDB."""
+    """Download split/dividend-adjusted daily prices for `tickers` and save to DuckDB."""
     print(f"[PRICES] Downloading {len(tickers)} equities ({start} -> {end or 'today'}) via yfinance...")
     raw = yf.download(
         list(tickers),
         start=start,
-        end=end,
+        end=end or (last_completed_session() + pd.Timedelta(days=1)).date().isoformat(),  # no unfinished day
         auto_adjust=True,
         progress=False,
         threads=True,
@@ -421,12 +463,3 @@ def load_equity_prices_wide(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
         con.close()
     df["trade_date"] = pd.to_datetime(df["trade_date"])
     return df.pivot(index="trade_date", columns="ticker", values="adj_close").sort_index().ffill()
-
-
-def main() -> None:
-    fetch_and_save_sec_fundamentals()
-    fetch_and_save_equity_prices()
-
-
-if __name__ == "__main__":
-    main()

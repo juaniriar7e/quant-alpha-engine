@@ -1,7 +1,6 @@
 """V5 Scale-Up: 12-Feature Cross-Sectional Engine + Purged Walk-Forward LightGBM Ranker.
 
-Builds a strictly point-in-time monthly cross-sectional panel across the 500+ stock universe
-(S&P 500 + Global ADRs), rank-normalizes all 12 features within each month-end `t`, trains a
+Builds a strictly point-in-time monthly cross-sectional panel of the index members on each date, rank-normalizes all 12 features within each month-end `t`, trains a
 Purged Walk-Forward LGBMRegressor (re-fit every 6 months, strictly purged `train_month <= t - 1m`),
 and compares `SP500_LightGBM_Purged` vs `SP500_Simple_Momentum` vs `SPY_BuyHold`.
 """
@@ -21,7 +20,8 @@ import pandas as pd
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics
 from quant_engine.optimizer import ledoit_wolf_cov
 from quant_engine.schemas import SAFE_ASSET
-from quant_engine.sp500_universe import load_sp500_constituents, load_sp500_prices_wide
+from quant_engine.sp500_history import load_companies, load_history_prices, load_members, members_as_of
+from quant_engine.sp500_v6_level1 import UNIVERSE_LINE
 from quant_engine.storage import load_macro_wide, load_prices_wide
 
 OUTPUT_DIR = Path("output")
@@ -42,8 +42,9 @@ FEATURES: tuple[str, ...] = (
 )
 
 
-def build_monthly_panel(px_wide: pd.DataFrame, sector_map: dict[str, str]) -> pd.DataFrame:
+def build_monthly_panel(px_wide: pd.DataFrame, members: pd.DataFrame, companies: pd.DataFrame) -> pd.DataFrame:
     """Compute 12 strictly point-in-time features + forward 21d vol-adjusted return rank."""
+    sector_map = dict(zip(companies["ticker"], companies["sector"]))
     daily_rets = px_wide.pct_change()
     trading_dates = px_wide.index
     month_ends = sorted(_month_end_trading_dates(trading_dates))
@@ -70,12 +71,13 @@ def build_monthly_panel(px_wide: pd.DataFrame, sector_map: dict[str, str]) -> pd
     pct_52w = px_wide / roll_max_252 - 1.0
 
     # Forward 21-trading-day return (for TRAINING LABELS ONLY, strictly purged!)
-    fwd_21 = px_wide.shift(-21) / px_wide - 1.0
+    # A stock delisted within the month keeps its last price, so its result is not dropped.
+    fwd_21 = px_wide.ffill().shift(-21) / px_wide - 1.0
 
     panel_parts: list[pd.DataFrame] = []
     for dt in month_ends:
         r252 = ret_252_ex21.loc[dt]
-        valid = r252.dropna().index
+        valid = r252.dropna().index.intersection(members_as_of(members, companies, dt))
         if len(valid) < 50:
             continue
 
@@ -248,14 +250,13 @@ def _backtest_picks(
 
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    const_df = load_sp500_constituents()
-    sector_map = dict(zip(const_df["ticker"], const_df["sector"]))
-    px_wide = load_sp500_prices_wide()
+    px_wide = load_history_prices()
+    members, companies = load_members(), load_companies()
     etf_px = load_prices_wide()
     macro_wide = load_macro_wide()
 
     print(f"[V5-ML] Building monthly 12-feature panel across {px_wide.shape[1]} tickers...")
-    panel = build_monthly_panel(px_wide, sector_map)
+    panel = build_monthly_panel(px_wide, members, companies)
     all_months = sorted(panel["date"].unique())
     print(f"[V5-ML] Panel built: {len(panel):,} stock-month rows across {len(all_months)} months.")
 
@@ -320,7 +321,7 @@ def main() -> None:
     fig, ax = plt.subplots(figsize=(11, 6))
     for c in ret_df.columns:
         ax.plot(eq.index, eq[c], label=c, linewidth=2.0 if "RiskControlled" in c else 1.4)
-    ax.set_title("V5 Tuned S&P 500 + Global ADRs: Structural Risk-Controlled Alpha vs LightGBM vs SPY")
+    ax.set_title("V5 Tuned S&P 500: Structural Risk-Controlled Alpha vs LightGBM vs SPY")
     ax.set_ylabel("Growth of $1")
     ax.grid(alpha=0.3)
     ax.legend()
@@ -364,8 +365,9 @@ def main() -> None:
     imp_df = pd.DataFrame({"feature": feat_list, "importance": avg_imp}).sort_values("importance", ascending=False)
 
     lines = [
-        "# V5 Scale-Up Tearsheet — S&P 500 + Global ADRs (Purged Walk-Forward LightGBM)",
+        "# V5 Scale-Up Tearsheet — S&P 500 (Purged Walk-Forward LightGBM)",
         "",
+        UNIVERSE_LINE,
         f"- **Universe Size:** `{px_wide.shape[1]}` stocks | **Panel Rows:** `{len(panel):,}` stock-months",
         f"- **OOS Evaluation Window:** `{ret_df.index[0].date()}` to `{ret_df.index[-1].date()}`",
         f"- **Model Refits:** `{n_fits}` (expanding window, strict 1-month purge, 10 bps/side tx cost)",
@@ -381,10 +383,6 @@ def main() -> None:
         )
     lines.extend(
         [
-            "",
-            "> **Survivorship Bias Note:** This S&P 500 + Global ADR backtest uses current index constituents back to 2016, "
-            "which introduces upward survivorship bias. Treat relative alpha (LightGBM vs Simple Momentum on the same universe) "
-            "as the primary signal validation.",
             "",
             "## Feature Importances (Avg. Across Walk-Forward Refits)",
             "",

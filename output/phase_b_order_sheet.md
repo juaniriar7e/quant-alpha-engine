@@ -1,20 +1,20 @@
-# Combined Institutional Order Sheet (60% ETF V3 / 40% Stocks) — As of 2026-12-24
+# Combined Institutional Order Sheet (60% ETF V3 / 40% Stocks) — Monthly Signal of 2026-11-30
 
 - **Portfolio Value (Paper):** `$10,000.00`
 - **Phase A Regime:** `RISK_ON` | **Phase B Regime:** `RISK_ON`
 
 | Ticker | Target % | Target USD | Est. Shares | Last Close | Sleeve / Note |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **SPY** | 20.1% | $2,005.54 | 2.709 | $740.23 | Phase A / Safe Harbor |
-| **SHY** | 17.9% | $1,792.17 | 22.090 | $81.13 | Phase A / Safe Harbor |
-| **KO** | 8.4% | $843.64 | 8.968 | $94.07 | Phase B (score=0.79) |
-| **XLP** | 8.2% | $820.10 | 9.214 | $89.01 | Phase A / Safe Harbor |
-| **XLV** | 7.6% | $760.95 | 4.193 | $181.48 | Phase A / Safe Harbor |
-| **PG** | 7.2% | $724.48 | 4.105 | $176.49 | Phase B (score=0.49) |
-| **AAPL** | 6.7% | $669.16 | 1.936 | $345.67 | Phase B (score=0.58) |
-| **V** | 6.5% | $650.54 | 1.454 | $447.41 | Phase B (score=1.02) |
-| **XLE** | 6.2% | $621.24 | 10.007 | $62.08 | Phase A / Safe Harbor |
-| **CVX** | 5.7% | $571.13 | 2.723 | $209.73 | Phase B (score=0.56) |
-| **XOM** | 5.4% | $541.05 | 3.378 | $160.16 | Phase B (score=0.37) |
+| **SPY** | 21.0% | $2,100.00 | 2.837 | $740.23 | Phase A / Safe Harbor |
+| **SHY** | 17.6% | $1,759.46 | 21.687 | $81.13 | Phase A / Safe Harbor |
+| **BRK-B** | 9.4% | $935.64 | 1.592 | $587.84 | Phase B (score=0.32) |
+| **XLP** | 7.5% | $749.26 | 8.418 | $89.01 | Phase A / Safe Harbor |
+| **XLV** | 7.1% | $705.20 | 3.886 | $181.48 | Phase A / Safe Harbor |
+| **XLE** | 6.9% | $686.08 | 11.052 | $62.08 | Phase A / Safe Harbor |
+| **ABBV** | 6.6% | $657.92 | 2.248 | $292.62 | Phase B (score=0.31) |
+| **AAPL** | 6.3% | $630.29 | 1.823 | $345.67 | Phase B (score=0.31) |
+| **V** | 6.2% | $624.44 | 1.396 | $447.41 | Phase B (score=0.77) |
+| **MA** | 6.2% | $618.39 | 0.902 | $685.49 | Phase B (score=0.49) |
+| **XOM** | 5.3% | $533.32 | 3.330 | $160.16 | Phase B (score=0.47) |
 
 > *Human-in-the-loop mode: review weights and execute manually or in paper trading only.*

@@ -44,6 +44,8 @@ def run_full_pipeline(
         macro_wide,
         portfolio_value_usd=portfolio_value_usd,
         cfg=cfg,
+        signal=res.last_snapshot,
+        target_weights=res.final_weights,
     )
     json_path, md_path = export_order_sheet(order_sheet)
     logged_rows = record_paper_order_sheet(order_sheet, db_path=db_path)

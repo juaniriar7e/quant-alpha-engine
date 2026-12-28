@@ -1,4 +1,4 @@
-"""Full S&P 500 + Global ADRs Point-in-Time SEC EDGAR Fundamental Ingester.
+"""Full S&P 500 Point-in-Time SEC EDGAR Fundamental Ingester.
 
 Extracts strictly point-in-time `10-K` and `10-Q` USD facts indexed by `filed_date`
 (NEVER `period_end`!) into DuckDB table `sec_edgar_fundamentals_sp500_ttm`.
@@ -9,7 +9,7 @@ Resumable: skips tickers whose latest filing is recent, and re-fetches the ones 
 from __future__ import annotations
 
 import time
-import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -18,23 +18,19 @@ import pandas as pd
 from quant_engine.edgar_client import (
     EQUITY_TAGS,
     NET_INCOME_TAGS,
+    OCF_TAGS,
     REVENUE_TAGS,
-    SEC_FACTS_URL_TMPL,
     _extract_ttm_series,
     _extract_us_gaap_series,
-    _http_get_json,
+    fetch_facts,
     fetch_ticker_to_cik,
 )
 from quant_engine.sp500_universe import load_sp500_constituents
-from quant_engine.storage import DEFAULT_DB_PATH, _connect
+from quant_engine.storage import DEFAULT_DB_PATH, _connect, release_memory
 
 SP500_FUNDAMENTALS_TABLE = "sec_edgar_fundamentals_sp500_ttm"
 # Companies file every quarter, so an older latest filing means a newer one should be available.
 REFETCH_AFTER_DAYS = 95
-OCF_TAGS: tuple[str, ...] = (
-    "NetCashProvidedByUsedInOperatingActivities",
-    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
-)
 
 
 def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
@@ -83,21 +79,6 @@ def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
     return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
 
 
-def _fetch_facts(cik: int, attempts: int = 3) -> dict[str, Any]:
-    """Download companyfacts, retrying transient failures (404 means the company has none)."""
-    for attempt in range(1, attempts + 1):
-        try:
-            return _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik))
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404 or attempt == attempts:
-                raise
-        except OSError:
-            if attempt == attempts:
-                raise
-        time.sleep(2.0 * attempt)
-    raise AssertionError("unreachable")
-
-
 def _ensure_table(con: Any) -> None:
     con.execute(
         f"""
@@ -115,9 +96,10 @@ def _ensure_table(con: Any) -> None:
     )
 
 
-def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
-    const_df = load_sp500_constituents(db_path)
-    tickers = const_df["ticker"].tolist()
+def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH, departed: dict[str, int | None] | None = None) -> tuple[int, int]:
+    """Fundamentals of the current constituents, plus `departed` members (ticker -> SEC company id)."""
+    departed = departed or {}
+    tickers = [*load_sp500_constituents(db_path)["ticker"], *departed]
 
     con = _connect(db_path)
     try:
@@ -138,52 +120,54 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
     print(f"[SP500-EDGAR] Total tickers={len(tickers)}, cached={len(existing)}, to_fetch={len(todo)}")
 
     cik_map = fetch_ticker_to_cik()
-    batch: list[pd.DataFrame] = []
-    fetched = 0
     failed: list[str] = []
 
-    for idx, ticker in enumerate(todo, start=1):
-        cik = cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
-        if cik is not None:
-            try:
-                df = _parse_sp500_facts(ticker, _fetch_facts(cik))
-                if not df.empty:
-                    batch.append(df)
-                    fetched += 1
-            except Exception as exc:
-                failed.append(ticker)
-                print(f"[SP500-EDGAR] Warning: {ticker} failed ({exc}); the next refresh will retry it.")
-            time.sleep(0.14)
+    def fetch(ticker: str) -> pd.DataFrame | None:
+        cik = departed.get(ticker) or cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
+        if cik is None:
+            return None
+        try:
+            return _parse_sp500_facts(ticker, fetch_facts(cik))
+        except Exception as exc:
+            failed.append(ticker)
+            print(f"[SP500-EDGAR] Warning: {ticker} failed ({exc}); the next refresh will retry it.")
+            return None
+        finally:
+            time.sleep(0.3)  # with 4 downloads at a time, stays under the SEC limit of 10 requests per second
 
-        if idx % 50 == 0 or idx == len(todo):
-            if batch:
-                chunk_df = pd.concat(batch, ignore_index=True)
-                con = _connect(db_path)
-                try:
-                    con.register("_tmp_s5_fund", chunk_df)
-                    con.execute(
-                        f"DELETE FROM {SP500_FUNDAMENTALS_TABLE} WHERE ticker IN (SELECT ticker FROM _tmp_s5_fund)"
-                    )
-                    con.execute(
-                        f"""
-                        INSERT INTO {SP500_FUNDAMENTALS_TABLE}
-                        SELECT
-                            CAST(ticker AS VARCHAR),
-                            CAST(filed_date AS DATE),
-                            CAST(period_end AS DATE),
-                            CAST(form AS VARCHAR),
-                            CAST(operating_margin AS DOUBLE),
-                            CAST(roa AS DOUBLE),
-                            CAST(equity_ratio AS DOUBLE),
-                            CAST(ocf_to_assets AS DOUBLE)
-                        FROM _tmp_s5_fund
-                        """
-                    )
-                    con.unregister("_tmp_s5_fund")
-                finally:
-                    con.close()
-                batch.clear()
-            print(f"[{idx}/{len(todo)}] fetched={fetched} (saved batch to DuckDB)")
+    fetched = 0
+    for start in range(0, len(todo), 50):
+        with ThreadPoolExecutor(4) as pool:
+            batch = [df for df in pool.map(fetch, todo[start : start + 50]) if df is not None and not df.empty]
+        fetched += len(batch)
+        if batch:
+            chunk_df = pd.concat(batch, ignore_index=True)
+            con = _connect(db_path)
+            try:
+                con.register("_tmp_s5_fund", chunk_df)
+                con.execute(
+                    f"DELETE FROM {SP500_FUNDAMENTALS_TABLE} WHERE ticker IN (SELECT ticker FROM _tmp_s5_fund)"
+                )
+                con.execute(
+                    f"""
+                    INSERT INTO {SP500_FUNDAMENTALS_TABLE}
+                    SELECT
+                        CAST(ticker AS VARCHAR),
+                        CAST(filed_date AS DATE),
+                        CAST(period_end AS DATE),
+                        CAST(form AS VARCHAR),
+                        CAST(operating_margin AS DOUBLE),
+                        CAST(roa AS DOUBLE),
+                        CAST(equity_ratio AS DOUBLE),
+                        CAST(ocf_to_assets AS DOUBLE)
+                    FROM _tmp_s5_fund
+                    """
+                )
+                con.unregister("_tmp_s5_fund")
+            finally:
+                con.close()
+        release_memory()  # each company's full history is several MB
+        print(f"[{min(start + 50, len(todo))}/{len(todo)}] fetched={fetched} (saved batch to DuckDB)")
 
     con = _connect(db_path)
     try:
@@ -198,6 +182,7 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH) -> tuple[int, int]:
 
 
 def load_sp500_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    """Downloaded fundamentals of the current constituents and of the members that left recently."""
     con = _connect(db_path)
     try:
         df = con.execute(

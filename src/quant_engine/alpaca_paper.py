@@ -16,17 +16,19 @@ import argparse
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 import uuid
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from quant_engine.edgar_client import load_equity_prices_wide, load_fundamentals
-from quant_engine.ml_alpha import FACTOR_COLS, compute_four_factors_as_of
-from quant_engine.optimizer import hrp_weights
-from quant_engine.schemas import SAFE_ASSET, StrategyConfig
-from quant_engine.signals import compute_target_weights_as_of
+import pandas as pd
+
+from quant_engine.backtest import run_backtest
+from quant_engine.market_calendar import SESSION, last_completed_session
+from quant_engine.ml_alpha import run_v4
+from quant_engine.schemas import StrategyConfig
 from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide, missing_tables
 
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
@@ -60,6 +62,15 @@ def _alpaca_headers() -> dict[str, str]:
     }
 
 
+def _alpaca_symbol(ticker: str) -> str:
+    """Share classes: BRK-B in our data (Yahoo style) is BRK.B at Alpaca."""
+    return ticker.replace("-", ".")
+
+
+def _app_symbol(symbol: str) -> str:
+    return symbol.upper().replace(".", "-")
+
+
 def _alpaca_request(method: str, path: str, base_url: str = PAPER_BASE_URL, body: dict[str, Any] | None = None) -> Any:
     _assert_paper_url(base_url)
     data = json.dumps(body).encode("utf-8") if body is not None else None
@@ -85,7 +96,7 @@ def fetch_alpaca_account_and_positions(
     mkt_vals: dict[str, float] = {}
     weights: dict[str, float] = {}
     for pos in positions:
-        sym = str(pos["symbol"]).upper()
+        sym = _app_symbol(pos["symbol"])
         mv = max(0.0, float(pos.get("market_value", 0.0)))
         mkt_vals[sym] = mv
         weights[sym] = (mv / equity_usd) if equity_usd > 0 else 0.0
@@ -187,7 +198,11 @@ def submit_paper_rebalance(
     base_url: str = PAPER_BASE_URL,
     dry_run: bool = True,
 ) -> list[dict[str, Any]]:
-    """Submit or preview paper rebalance orders. Accepts either a list of order dicts or MonthlyOrderSheet."""
+    """Submit or preview paper rebalance orders. Accepts either a list of order dicts or MonthlyOrderSheet.
+
+    An order that fails is reported and the rest go on, except that nothing is bought after a failed sale: the account
+    would end up with more than 100% invested.
+    """
     _assert_paper_url(base_url)
 
     if hasattr(orders_or_sheet, "orders"):
@@ -208,9 +223,10 @@ def submit_paper_rebalance(
         raw_orders = list(orders_or_sheet)
 
     results: list[dict[str, Any]] = []
+    sale_failed = False
     for o in raw_orders:
         payload = {
-            "symbol": o["symbol"],
+            "symbol": _alpaca_symbol(o["symbol"]),
             "side": o["side"],
             "type": o.get("type", "market"),
             "time_in_force": o.get("time_in_force", "day"),
@@ -220,9 +236,16 @@ def submit_paper_rebalance(
             payload["client_order_id"] = _make_client_order_id(o["as_of"], o["ref_price"])
         if dry_run:
             results.append({"status": "DRY_RUN", **o})
+        elif sale_failed and o["side"] == "buy":
+            results.append({**payload, "status": "SKIPPED", "reason": "a sale failed"})
         else:
-            resp = _alpaca_request("POST", "/v2/orders", base_url=base_url, body=payload)
-            results.append({"status": "SUBMITTED", "id": resp.get("id"), **payload})
+            try:
+                resp = _alpaca_request("POST", "/v2/orders", base_url=base_url, body=payload)
+                results.append({"status": "SUBMITTED", "id": resp.get("id"), **payload})
+            except OSError as exc:  # includes HTTP errors and timeouts
+                reason = exc.read().decode("utf-8", "replace")[:200] if isinstance(exc, urllib.error.HTTPError) else str(exc)
+                results.append({**payload, "status": "FAILED", "reason": reason})
+                sale_failed = sale_failed or o["side"] == "sell"
     return results
 
 
@@ -326,7 +349,7 @@ def sync_tca_from_alpaca(
             no_reference += 1
             continue
         log_tca_fill(
-            ticker=str(o["symbol"]).upper(),
+            ticker=_app_symbol(o["symbol"]),
             side=str(o["side"]).upper(),
             expected_price=expected,
             fill_price=float(fill_px),
@@ -340,44 +363,60 @@ def sync_tca_from_alpaca(
     return TcaSyncResult(logged, already_logged, no_reference)
 
 
+def _check_inputs(last_price: pd.Timestamp, macro_wide: pd.DataFrame, today: pd.Timestamp | None = None) -> None:
+    """Refuse to size orders on old prices, or without the VIX that drives the brakes."""
+    session = last_completed_session(today)
+    if last_price < session - SESSION:  # one session of delay covers an unscheduled market closure
+        raise RuntimeError(f"Prices end on {last_price.date()}, but the last session was {session.date()}; try again later.")
+    vix = macro_wide["VIXCLS"].dropna() if "VIXCLS" in macro_wide.columns else pd.Series(dtype=float)
+    if vix.empty or vix.index[-1] < last_price - pd.Timedelta(days=_MAX_REFERENCE_AGE_DAYS):
+        raise RuntimeError("The VIX data is missing or old, so the risk brakes cannot be evaluated; try again later.")
+
+
 def compute_v4_target_weights(mode: str = "combined") -> tuple[str, dict[str, float]]:
-    """Compute latest V4 target weights for `--mode combined` (60/40) or `--mode etf`."""
-    etf_px = load_prices_wide()
+    """The portfolio the V4 backtest holds now, for `--mode combined` (60/40) or `--mode etf`.
+
+    It replays the backtest up to the last close, so every rule applies to the orders too: monthly signals only,
+    rank buffer, no-trade band, VIX brake, circuit breaker and the IEF/SHY choice.
+    """
     macro_wide = load_macro_wide()
-    as_of = etf_px.index[-1]
-
-    snap_etf = compute_target_weights_as_of(etf_px, macro_wide, as_of, StrategyConfig())
-    etf_w = {k: v for k, v in snap_etf.weights.items() if v > 1e-4}
     if mode == "etf":
-        return str(as_of.date()), etf_w
-
-    # 40% EqualWeight 4-Factor stock sleeve (Iron Rule winner)
-    eq_px = load_equity_prices_wide()
-    fund_df = load_fundamentals()
-    f_df = compute_four_factors_as_of(eq_px, fund_df, as_of)
-    stock_w: dict[str, float] = {}
-    if not f_df.empty:
-        scores = f_df[list(FACTOR_COLS)].mean(axis=1)
-        passing = [t for t in scores.index if bool(f_df.loc[t, "above_trend"])]
-        selected = sorted(passing, key=lambda t: float(scores[t]), reverse=True)[:6]
-        if selected:
-            rw = eq_px[selected].pct_change().dropna().iloc[-63:]
-            hrp = hrp_weights(rw) if len(rw) >= 15 else {t: 1.0 / len(selected) for t in selected}
-            breadth = len(selected) / 6.0
-            stock_w = {t: min(hrp[t] * breadth, 0.25) for t in selected}
-        rem = max(0.0, 1.0 - sum(stock_w.values()))
-        stock_w[SAFE_ASSET] = stock_w.get(SAFE_ASSET, 0.0) + rem
+        etf = run_backtest(load_prices_wide(), macro_wide, cfg=StrategyConfig())
+        as_of, weights = etf.daily_returns.index[-1], etf.final_weights
     else:
-        stock_w = {SAFE_ASSET: 1.0}
+        run = run_v4()
+        as_of, weights = run.as_of, run.target_weights
+    _check_inputs(as_of, macro_wide)
+    weights = {t: w for t, w in weights.items() if w > 1e-4}
+    total = sum(weights.values())
+    return str(as_of.date()), {t: w / total for t, w in weights.items()}
 
-    combined: dict[str, float] = {}
-    for k, v in etf_w.items():
-        combined[k] = combined.get(k, 0.0) + 0.60 * v
-    for k, v in stock_w.items():
-        combined[k] = combined.get(k, 0.0) + 0.40 * v
-    total = sum(combined.values())
-    combined = {k: v / total for k, v in combined.items() if v > 1e-4}
-    return str(as_of.date()), combined
+
+def _check_no_open_orders(base_url: str) -> None:
+    """Unfilled orders are not in the positions yet, so submitting again would duplicate them."""
+    open_orders = _alpaca_request("GET", "/v2/orders?status=open&limit=500", base_url=base_url)
+    if open_orders:
+        symbols = ", ".join(sorted({_app_symbol(o["symbol"]) for o in open_orders}))
+        raise RuntimeError(
+            f"{len(open_orders)} orders are still open at Alpaca ({symbols}). Wait until they fill, or cancel them there."
+        )
+
+
+def rebalance_paper_account(mode: str = "combined", execute: bool = False, base_url: str = PAPER_BASE_URL) -> dict[str, Any]:
+    """Preview (default) or submit the orders that take the paper account to the V4 portfolio."""
+    if execute:
+        _check_no_open_orders(base_url)
+    equity_usd, _weights, market_values = fetch_alpaca_account_and_positions(base_url=base_url)
+    as_of, targets = compute_v4_target_weights(mode=mode)
+    orders = attach_reference_prices(build_safe_rebalance_orders(targets, equity_usd, market_values), as_of)
+    return {
+        "as_of": as_of,
+        "mode": mode,
+        "execute": execute,
+        "equity_usd": equity_usd,
+        "held_positions": len(market_values),
+        "orders": submit_paper_rebalance(orders, base_url=base_url, dry_run=not execute),
+    }
 
 
 def main() -> None:
@@ -396,15 +435,12 @@ def main() -> None:
         )
         return
 
-    equity_usd, _cur_w, cur_mv = fetch_alpaca_account_and_positions()
-    as_of_str, target_w = compute_v4_target_weights(mode=args.mode)
-    orders = attach_reference_prices(build_safe_rebalance_orders(target_w, equity_usd, cur_mv), as_of_str)
-    dry_run = not args.execute
-    results = submit_paper_rebalance(orders, base_url=PAPER_BASE_URL, dry_run=dry_run)
+    out = rebalance_paper_account(mode=args.mode, execute=args.execute)
+    results = out["orders"]
 
-    mode_lbl = "EXECUTE (PAPER)" if not dry_run else "DRY_RUN"
-    print(f"=== ALPACA PAPER REBALANCE [{mode_lbl}] | mode={args.mode} | as_of={as_of_str} | equity=${equity_usd:,.2f} ===")
-    print(f"Held positions: {len(cur_mv)} | Planned orders: {len(results)}")
+    mode_lbl = "EXECUTE (PAPER)" if args.execute else "DRY_RUN"
+    print(f"=== ALPACA PAPER REBALANCE [{mode_lbl}] | mode={args.mode} | as_of={out['as_of']} | equity=${out['equity_usd']:,.2f} ===")
+    print(f"Held positions: {out['held_positions']} | Planned orders: {len(results)}")
     print("| Side | Symbol | Target % | Current $ | Order Notional $ | Status |")
     print("| :---: | :---: | :---: | :---: | :---: | :---: |")
     for r in results:

@@ -7,6 +7,7 @@ regime-adaptive vol targeting, and dynamic IEF/SHY safe harbor.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,12 +19,11 @@ import pandas as pd
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics, run_backtest
 from quant_engine.edgar_client import (
-    EQUITY_UNIVERSE,
     FUNDAMENTALS_BASIS_LINE,
     load_equity_prices_wide,
-    load_fundamentals,
 )
 from quant_engine.schemas import SAFE_ASSET, StrategyConfig
+from quant_engine.sp500_history import load_largest_companies, load_v4_fundamentals, v4_universe_as_of
 from quant_engine.storage import load_macro_wide, load_prices_wide
 
 OUTPUT_DIR = Path("output")
@@ -70,6 +70,7 @@ def compute_phase_b_weights_as_of(
     fund_df: pd.DataFrame,
     macro_wide: pd.DataFrame | None,
     as_of_date: pd.Timestamp,
+    universe: Sequence[str],
     top_k: int = 6,
     rank_buffer: int = 2,
     max_single_weight: float = 0.25,
@@ -90,7 +91,7 @@ def compute_phase_b_weights_as_of(
     vols: dict[str, float] = {}
     above_trend: dict[str, bool] = {}
 
-    for ticker in EQUITY_UNIVERSE:
+    for ticker in universe:
         if ticker not in px.columns:
             continue
         s = px[ticker].dropna()
@@ -109,7 +110,7 @@ def compute_phase_b_weights_as_of(
         vols[ticker] = ann_vol
         above_trend[ticker] = float(s.iloc[-1]) > sma_200
 
-    valid_tickers = [t for t in EQUITY_UNIVERSE if t in mom_scores and t in latest_fund.index]
+    valid_tickers = [t for t in universe if t in mom_scores and t in latest_fund.index]
     if not valid_tickers:
         return {SAFE_ASSET: 1.0}, "CAUTIOUS", [], {}
 
@@ -197,7 +198,8 @@ def run_phase_b_pipeline() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     etf_px = load_prices_wide()
     eq_px = load_equity_prices_wide()
-    fund_df = load_fundamentals()
+    fund_df = load_v4_fundamentals()
+    largest = load_largest_companies()
     macro_wide = load_macro_wide()
 
     # Phase A (ETF V3) backtest
@@ -205,15 +207,15 @@ def run_phase_b_pipeline() -> None:
 
     # Align dates strictly with Phase A evaluation dates
     eval_dates = res_a.daily_returns.index
-    all_tickers = list(EQUITY_UNIVERSE) + ["IEF", SAFE_ASSET]
+    all_tickers = list(eq_px.columns) + ["IEF", SAFE_ASSET]
     combined_px = pd.concat([eq_px, etf_px[["IEF", SAFE_ASSET]]], axis=1).reindex(etf_px.index).ffill()
     daily_rets = combined_px[all_tickers].pct_change().fillna(0.0)
-    month_ends = _month_end_trading_dates(etf_px.index)
+    month_ends = _month_end_trading_dates(etf_px.index, complete_only=True)
 
     tx_rate = 10.0 / 10_000.0
     start_dt = eval_dates[0]
     w_dict, regime, selected, scores_out = compute_phase_b_weights_as_of(
-        eq_px, etf_px, fund_df, macro_wide, start_dt
+        eq_px, etf_px, fund_df, macro_wide, start_dt, v4_universe_as_of(largest, start_dt)
     )
     current_w = np.array([w_dict.get(t, 0.0) for t in all_tickers], dtype=float)
     pending_w: np.ndarray | None = None
@@ -240,7 +242,7 @@ def run_phase_b_pipeline() -> None:
 
         if dt in month_ends:
             w_dict, regime, selected, scores_out = compute_phase_b_weights_as_of(
-                eq_px, etf_px, fund_df, macro_wide, dt, prev_holdings=prev_sel
+                eq_px, etf_px, fund_df, macro_wide, dt, v4_universe_as_of(largest, dt), prev_holdings=prev_sel
             )
             pending_w = np.array([w_dict.get(t, 0.0) for t in all_tickers], dtype=float)
             prev_sel = set(selected)
@@ -266,7 +268,7 @@ def run_phase_b_pipeline() -> None:
             f"Sharpe={m['sharpe']:.2f} | Calmar={m['calmar']:.2f} | MaxDD={m['max_drawdown']*100:.2f}%"
         )
     print(f"Phase B Stock Turnover: {pb_turnover:.2f}x/yr | Latest Regime: {last_regime}")
-    print(f"Top Stock Picks ({eval_dates[-1].date()}): {last_selected}")
+    print(f"Top Stock Picks ({res_a.last_snapshot.as_of_date.date()}): {last_selected}")
 
     # Equity curve chart
     eq_curves = (1.0 + ret_df[["Combined_60_40", "QualityMom_Stocks", "AlphaEngine", "SPY_BuyHold", "Balanced_60_40"]]).cumprod()
@@ -308,10 +310,8 @@ def run_phase_b_pipeline() -> None:
     ts_lines.extend(
         [
             "",
-            "> **Survivorship Bias Caveat:** Phase B evaluates today's 20 liquid cross-sector US Large Cap tickers back to 2011. "
-            "While SEC EDGAR fundamentals are strictly point-in-time (keyed by `filed_date`, zero look-ahead), using a current "
-            "large-cap universe introduces upward survivorship bias in the stock sleeve. By contrast, Phase A (`AlphaEngine` ETFs) "
-            "is survivorship-bias-free.",
+            "> **Universe:** the 20 largest S&P 500 companies on each date, from the index holdings filed with the SEC, so no "
+            "stock is chosen in hindsight. SEC fundamentals are keyed by `filed_date` (zero look-ahead).",
             "",
             "![Phase B Equity Curve](phase_b_equity_curve.png)",
         ]
@@ -327,9 +327,9 @@ def run_phase_b_pipeline() -> None:
         if w > 1e-4:
             combined_weights[t] = combined_weights.get(t, 0.0) + 0.40 * w
 
-    as_of_str = str(eval_dates[-1].date())
+    as_of_str = str(res_a.last_snapshot.as_of_date.date())
     os_lines = [
-        f"# Combined Institutional Order Sheet (60% ETF V3 / 40% Stocks) — As of {as_of_str}",
+        f"# Combined Institutional Order Sheet (60% ETF V3 / 40% Stocks) — Monthly Signal of {as_of_str}",
         "",
         f"- **Portfolio Value (Paper):** `$10,000.00`",
         f"- **Phase A Regime:** `{res_a.last_snapshot.regime_label}` | **Phase B Regime:** `{last_regime}`",

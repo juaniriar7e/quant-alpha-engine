@@ -78,6 +78,7 @@ class MonthlyOrderSheet(BaseModel):
     """Auditable monthly rebalance sheet ready for human review or paper execution."""
 
     as_of_date: date
+    signal_date: date  # the regime, VIX and reasons are from this day
     generated_at: datetime
     portfolio_value_usd: float = Field(gt=0.0)
     regime_label: Literal["RISK_ON", "CAUTIOUS", "STRESS_DEFENSIVE"]

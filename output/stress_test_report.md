@@ -21,19 +21,19 @@
 | 25 | 6.91% | 9.97% | 0.59 | 0.39 | -17.88% | 20.47% |
 | 50 | 5.54% | 9.99% | 0.46 | 0.28 | -20.07% | 40.93% |
 
-## Test 3 — Survivorship Bias Stress Test (Phase B Stocks: 20 vs 28 Universe)
+## Test 3 — Survivorship Bias Stress Test (Phase B Stocks)
 
-Added fallen ex-giants: `INTC, WBA, BA, IBM, PFE, DIS, PYPL, GE`
+Same rules, two universes: 20 large caps picked today, and the 20 largest S&P 500 companies on each date.
 
 | Portfolio | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| **Phase B (20 stocks)** | 15.52% | 15.38% | 0.92 | 0.69 | -22.41% |
-| **Phase B (28 stocks w/ fallen)** | 15.59% | 15.63% | 0.91 | 0.73 | -21.38% |
-| **Combined 60/40 (20 stocks)** | 10.94% | 11.31% | 0.85 | 0.58 | -18.76% |
-| **Combined 60/40 (28 stocks w/ fallen)** | 10.96% | 11.44% | 0.84 | 0.60 | -18.16% |
+| **Phase B (picked today)** | 15.09% | 15.63% | 0.88 | 0.71 | -21.10% |
+| **Phase B (largest on each date)** | 8.88% | 15.40% | 0.54 | 0.32 | -27.90% |
+| **Combined 60/40 (picked today)** | 10.77% | 11.42% | 0.83 | 0.60 | -17.87% |
+| **Combined 60/40 (largest on each date)** | 8.33% | 11.37% | 0.64 | 0.41 | -20.55% |
 
-- **Phase B Survivorship Drag (CAGR):** `+0.07%`
-- **Combined 60/40 Survivorship Drag (CAGR):** `+0.02%`
+- **Survivorship bias in Phase B (CAGR):** `+6.21%`
+- **Survivorship bias in Combined 60/40 (CAGR):** `+2.44%`
 
 ## Test 4 — Block-Bootstrap Monte Carlo (1,000 Paths × 5 Years, 21-Day Blocks)
 

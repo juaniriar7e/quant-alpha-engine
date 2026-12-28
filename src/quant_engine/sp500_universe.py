@@ -1,45 +1,28 @@
-"""V5 Scale-Up Universe Loader: S&P 500 + ~15 Global ADRs / Opportunity Leaders.
+"""Today's S&P 500 members and their prices.
 
-Fetches S&P 500 constituents from DataHub CSV, appends high-liquidity global ADRs,
-batch-downloads 2016-present split/dividend-adjusted daily close prices via yfinance,
+Fetches the constituents from the DataHub CSV, batch-downloads 2016-present split/dividend-adjusted daily close prices via yfinance,
 and persists into DuckDB tables `sp500_constituents` and `sp500_prices_daily`.
 """
 
 from __future__ import annotations
 
 import io
-from datetime import date
 from pathlib import Path
 
 import httpx
 import pandas as pd
 import yfinance as yf
 
-from quant_engine.storage import DEFAULT_DB_PATH, _connect
+from quant_engine.market_calendar import last_completed_session
+from quant_engine.storage import DEFAULT_DB_PATH, _connect, read_wide, release_memory
 
 SP500_CSV_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"
 
-GLOBAL_OPPORTUNITIES: list[tuple[str, str]] = [
-    ("TSM", "Information Technology"),
-    ("ASML", "Information Technology"),
-    ("NVO", "Health Care"),
-    ("SAP", "Information Technology"),
-    ("MELI", "Consumer Discretionary"),
-    ("NU", "Financials"),
-    ("SHOP", "Information Technology"),
-    ("SPOT", "Communication Services"),
-    ("ARM", "Information Technology"),
-    ("PLTR", "Information Technology"),
-    ("COIN", "Financials"),
-    ("SONY", "Consumer Discretionary"),
-    ("TM", "Consumer Discretionary"),
-    ("BABA", "Consumer Discretionary"),
-    ("SE", "Communication Services"),
-]
+MIN_PRICED = 0.95  # below this share of members with prices, the download failed
 
 
-def fetch_sp500_plus_global_constituents() -> pd.DataFrame:
-    """Fetch S&P 500 symbols + GICS Sector and append global ADRs/leaders."""
+def fetch_sp500_constituents() -> pd.DataFrame:
+    """Today's S&P 500 members: ticker, sector (GICS), name."""
     resp = httpx.get(SP500_CSV_URL, timeout=30.0, follow_redirects=True)
     resp.raise_for_status()
     df = pd.read_csv(io.StringIO(resp.text))
@@ -50,11 +33,10 @@ def fetch_sp500_plus_global_constituents() -> pd.DataFrame:
         {
             "ticker": df[sym_col].astype(str).str.strip().str.upper().str.replace(".", "-", regex=False),
             "sector": df[sec_col].astype(str).str.strip(),
+            "name": df["Security"].astype(str).str.strip() if "Security" in df.columns else "",
         }
     )
-    extra = pd.DataFrame(GLOBAL_OPPORTUNITIES, columns=["ticker", "sector"])
-    combined = pd.concat([out, extra], ignore_index=True).drop_duplicates(subset=["ticker"], keep="first")
-    return combined.sort_values("ticker").reset_index(drop=True)
+    return out.drop_duplicates(subset=["ticker"]).sort_values("ticker").reset_index(drop=True)
 
 
 def download_and_save_sp500_universe(
@@ -64,8 +46,8 @@ def download_and_save_sp500_universe(
     db_path: Path = DEFAULT_DB_PATH,
 ) -> tuple[int, int]:
     """Download adjusted closes in chunks of 100 and persist into DuckDB."""
-    end_str = end or date.today().isoformat()
-    const_df = fetch_sp500_plus_global_constituents()
+    end_str = end or (last_completed_session() + pd.Timedelta(days=1)).date().isoformat()  # no unfinished day
+    const_df = fetch_sp500_constituents()
     tickers = const_df["ticker"].tolist()
     print(f"[SP500] Fetched {len(tickers)} unique tickers ({start} -> {end_str}).")
 
@@ -100,10 +82,14 @@ def download_and_save_sp500_universe(
                 )
             )
 
-    if not price_frames:
-        raise RuntimeError("No S&P 500 price data downloaded.")
+    if len(price_frames) < MIN_PRICED * len(tickers):
+        raise RuntimeError(
+            f"Yahoo returned prices for only {len(price_frames)} of {len(tickers)} companies, so the stored ones were kept; "
+            "try again later."
+        )
 
     long_df = pd.concat(price_frames, ignore_index=True)
+    del price_frames
     con = _connect(db_path)
     try:
         con.register("_tmp_const", const_df)
@@ -137,6 +123,8 @@ def download_and_save_sp500_universe(
     finally:
         con.close()
 
+    del long_df
+    release_memory()
     print(f"[SP500] Saved {n_const} constituents and {n_px:,} daily price rows to DuckDB.")
     return n_const, n_px
 
@@ -152,11 +140,9 @@ def load_sp500_constituents(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
 def load_sp500_prices_wide(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     con = _connect(db_path)
     try:
-        df = con.execute("SELECT trade_date, ticker, adj_close FROM sp500_prices_daily ORDER BY trade_date, ticker").df()
+        return read_wide(con, "sp500_prices_daily").ffill()
     finally:
         con.close()
-    df["trade_date"] = pd.to_datetime(df["trade_date"])
-    return df.pivot(index="trade_date", columns="ticker", values="adj_close").sort_index().ffill()
 
 
 def main() -> None:
