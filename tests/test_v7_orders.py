@@ -1,4 +1,4 @@
-"""Paper orders follow the V4 backtest, use current data and are never duplicated."""
+"""Paper orders follow the V7 backtest, use current data and are never duplicated."""
 
 from __future__ import annotations
 
@@ -11,10 +11,11 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from quant_engine import alpaca_paper, bootstrap, data, ml_alpha, sp500_history as history
+from quant_engine import alpaca_paper, bootstrap, data, sp500_v7_pit, v7
 from quant_engine.backtest import _month_end_trading_dates
 from quant_engine.market_calendar import SESSION, is_last_session_of_month, last_completed_session
 from quant_engine.schemas import FULL_UNIVERSE
+from quant_engine.sp500_edgar import SP500_FUNDAMENTALS_TABLE
 from quant_engine.storage import load_macro_wide, read_wide, save_macro_to_duckdb
 
 
@@ -42,83 +43,139 @@ def test_month_only_ends_on_its_last_session() -> None:
 
 
 @pytest.fixture
-def market(monkeypatch: pytest.MonkeyPatch) -> dict[str, pd.DataFrame]:
-    """Synthetic prices for the real V4 universe, plus companies outside it that look far better."""
+def market(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, pd.DataFrame]:
+    """Synthetic ETFs and an index of 90 companies, plus one outside it that looks far better."""
     days = pd.date_range("2023-01-03", "2026-12-24", freq=SESSION)
     rng = np.random.default_rng(3)
-    largest = history.load_largest_companies(None)
-    recent = [d for d in largest["snapshot_date"].unique() if d >= pd.Timestamp("2022-06-01")]
-    inside = {t for d in recent for t in history.v4_universe_as_of(largest, d)}
-    outside = {"CAT", "HON", "GE"} - inside
-    drift = dict.fromkeys(sorted(inside), 0.0005) | dict.fromkeys(sorted(outside), 0.005)
+    index = [f"T{i:02d}" for i in range(90)]
+    names = [*index, "OUTSIDE"]
 
     def walk(means: dict[str, float], vol: float) -> pd.DataFrame:
         return pd.DataFrame({t: 100 * np.cumprod(1 + rng.normal(m, vol, len(days))) for t, m in means.items()}, index=days)
 
-    stocks = walk(drift, 0.012)
     fund = pd.DataFrame(
-        {"ticker": list(drift), "filed_date": days[5], "period_end": days[0], "form": "10-Q", "operating_margin": 0.2, "roa": 0.1, "equity_ratio": 0.5}
+        {
+            "ticker": np.repeat(names, 4),
+            "filed_date": [days[5], days[250], days[500], days[750]] * len(names),
+            "period_end": [days[0], days[230], days[480], days[730]] * len(names),
+            "form": "10-Q",
+            **{c: rng.uniform(0.1, 0.4, 4 * len(names)) for c in ("operating_margin", "roa", "equity_ratio")},
+        }
     )
     world = {
         "etf": walk(dict.fromkeys(FULL_UNIVERSE, 0.0004), 0.008),
-        "stocks": stocks,
+        "stocks": walk(dict.fromkeys(index, 0.0005) | {"OUTSIDE": 0.005}, 0.012),
         "macro": pd.DataFrame({"VIXCLS": rng.uniform(12, 40, len(days))}, index=days),
-        "outside": outside,
     }
-    for module in (ml_alpha, alpaca_paper):
-        monkeypatch.setattr(module, "load_prices_wide", lambda: world["etf"])
+    companies = pd.DataFrame({"ticker": names, "name": names, "sector": [f"S{i % 9}" for i in range(len(names))], "cik": range(len(names))})
+    members = pd.DataFrame({"snapshot_date": days[0], "ticker": index, "weight": 1.0 / len(index)})
+    monkeypatch.setattr(v7, "load_prices_wide", lambda: world["etf"])
+    monkeypatch.setattr(v7, "load_history_prices", lambda: world["stocks"])
+    monkeypatch.setattr(sp500_v7_pit, "load_history_fundamentals", lambda: fund)
+    monkeypatch.setattr(sp500_v7_pit, "load_members", lambda: members)
+    monkeypatch.setattr(sp500_v7_pit, "load_companies", lambda: companies)
+    for module in (v7, alpaca_paper):
         monkeypatch.setattr(module, "load_macro_wide", lambda: world["macro"])
-    monkeypatch.setattr(ml_alpha, "load_equity_prices_wide", lambda: world["stocks"])
-    monkeypatch.setattr(ml_alpha, "load_v4_fundamentals", lambda: fund)
-    monkeypatch.setattr(ml_alpha, "load_largest_companies", lambda: largest)
     monkeypatch.setattr(alpaca_paper, "last_completed_session", lambda *_: world["etf"].index[-1])
+    monkeypatch.chdir(tmp_path)  # no recorded signals
     return world
 
 
-@pytest.mark.parametrize("mode", ["combined", "etf"])
-def test_orders_earn_what_the_backtest_earns(market: dict[str, pd.DataFrame], mode: str) -> None:
+def test_v7_is_the_etf_engine_plus_the_stock_book(market: dict[str, pd.DataFrame]) -> None:
+    run = v7.run_v7()
+    parts = run.returns
+    assert np.allclose(parts["V7"], 0.6 * parts["V7_ETF_Engine"] + 0.4 * parts["V7_Stock_Book"])
+    stocks = {t: w for t, w in run.target_weights.items() if t.startswith("T")}
+    assert len(stocks) == sp500_v7_pit.N_STOCKS and np.isclose(sum(stocks.values()), 0.4)
+    assert np.isclose(sum(run.target_weights.values()), 1.0) and "OUTSIDE" not in run.target_weights
+    assert run.last_signal == pd.Timestamp("2026-11-30")  # December is not over
+
+
+def test_orders_earn_what_the_backtest_earns(market: dict[str, pd.DataFrame]) -> None:
     """Weights computed with data up to a day must give the backtest's return of the next day, minus trading costs."""
-    full = ml_alpha.run_v4().returns["V4_Combined_60_40" if mode == "combined" else "V4_ETF_Engine"]
+    full = v7.run_v7().returns["V7"]
     prices = pd.concat([market["etf"], market["stocks"]], axis=1)
-    whole = {k: market[k] for k in ("etf", "stocks", "macro")}
+    whole = dict(market)
     month_end, mid_month = pd.Timestamp("2026-09-30"), pd.Timestamp("2026-10-14")
     for day in (month_end, mid_month):
         market.update({k: df.loc[:day] for k, df in whole.items()})
-        as_of, weights = alpaca_paper.compute_v4_target_weights(mode)
-        assert as_of == str(day.date()) and not market["outside"] & set(weights)
-        assert np.isclose(sum(weights.values()), 1.0)
+        as_of, weights = alpaca_paper.compute_target_weights()
+        assert as_of == str(day.date()) and np.isclose(sum(weights.values()), 1.0)
         following = prices.index[prices.index.get_loc(day) + 1]
         change = prices.loc[following] / prices.loc[day] - 1.0
         cost = sum(w * change[t] for t, w in weights.items()) - full[following]
         assert 0 < cost < 0.002 if day == month_end else abs(cost) < 1e-6
 
 
+def test_a_recorded_signal_survives_corrected_data(market: dict[str, pd.DataFrame]) -> None:
+    """A price corrected later must not change the stocks that the account already holds."""
+    path = Path("signals.csv")
+    run = v7.run_v7()
+    v7.record_signal(run, path)
+    v7.record_signal(run, path)
+    chosen = run.stocks.portfolio.holdings[run.last_signal]
+    assert v7.read_signals(path, None) == {run.last_signal: chosen}  # once
+
+    corrected = market["stocks"].copy()
+    corrected.loc[:"2026-06-30", chosen[:10]] *= 3.0  # their momentum collapses
+    book = sp500_v7_pit.run_stock_book(corrected)
+    assert set(book.portfolio.holdings[run.last_signal]) != set(chosen)
+    book = sp500_v7_pit.run_stock_book(corrected, v7.read_signals(path, None))
+    assert book.portfolio.holdings[run.last_signal] == chosen
+    with pytest.raises(RuntimeError, match=f"no prices for {min(chosen)}"):
+        sp500_v7_pit.run_stock_book(corrected.drop(columns=min(chosen)), v7.read_signals(path, None))
+
+
+def test_a_company_that_stops_trading_is_not_ordered(market: dict[str, pd.DataFrame]) -> None:
+    before = v7.run_v7().target_weights
+    bought = max((t for t in before if t.startswith("T")), key=before.__getitem__)
+    market["stocks"] = market["stocks"].copy()
+    market["stocks"].loc["2026-12-10":, bought] = np.nan
+    after = v7.run_v7().target_weights
+    assert bought not in after and np.isclose(sum(after.values()), 1.0)
+    assert after["SHY"] > before.get("SHY", 0.0) + 0.005  # its money waits there until the next signal
+
+
 def test_orders_need_current_prices_and_vix(market: dict[str, pd.DataFrame], monkeypatch: pytest.MonkeyPatch) -> None:
+    run = v7.run_v7()
     vix = market["macro"]
     market["macro"] = vix.iloc[:-10]
     with pytest.raises(RuntimeError, match="VIX"):
-        alpaca_paper.compute_v4_target_weights("etf")
+        alpaca_paper.compute_target_weights(run)
     market["macro"] = vix
     monkeypatch.setattr(alpaca_paper, "last_completed_session", lambda *_: pd.Timestamp("2026-12-30"))
     with pytest.raises(RuntimeError, match="Prices end on 2026-12-24"):
-        alpaca_paper.compute_v4_target_weights("etf")
+        alpaca_paper.compute_target_weights(run)
 
 
-def test_stock_and_etf_prices_must_end_on_the_same_day(market: dict[str, pd.DataFrame]) -> None:
-    market["stocks"] = market["stocks"].iloc[:-1]
-    with pytest.raises(RuntimeError, match="refresh the market data"):
-        ml_alpha.run_v4()
+def test_stock_and_etf_prices_must_cover_the_same_days(market: dict[str, pd.DataFrame]) -> None:
+    whole = market["etf"]
+    market["etf"] = whole.drop(whole.index[-30])
+    with pytest.raises(RuntimeError, match="no ETF prices on 1 days"):
+        v7.run_v7()
+    market["etf"] = whole.iloc[:-1]
+    with pytest.raises(RuntimeError, match="press Refresh V7"):
+        v7.run_v7()
 
 
-def test_old_prices_are_downloaded_again_before_ordering(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_inputs_are_downloaded_again_unless_they_are_current(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db, refreshed = tmp_path / "q.duckdb", []
     monkeypatch.setattr(bootstrap, "last_completed_session", lambda: pd.Timestamp("2026-12-24"))
-    monkeypatch.setattr(bootstrap, "ensure_market_data", lambda _db, refresh: refreshed.append(refresh))
-    for last in ("2026-12-23", "2026-12-24"):
+    monkeypatch.setattr(bootstrap, "ensure_v7_inputs", lambda _db: refreshed.append(True))
+
+    def store(etf: str, stocks: str, covered: str) -> int:
         with duckdb.connect(str(db)) as con:
-            con.execute(f"CREATE OR REPLACE TABLE market_prices_daily AS SELECT DATE '{last}' AS trade_date")
-        bootstrap.ensure_order_inputs("etf", db)
-    assert refreshed == [True, False]
+            con.execute(f"CREATE OR REPLACE TABLE market_prices_daily AS SELECT DATE '{etf}' AS trade_date")
+            con.execute(f"CREATE OR REPLACE TABLE sp500_prices_daily AS SELECT DATE '{stocks}' AS trade_date")
+            con.execute("CREATE OR REPLACE TABLE sp500_constituents AS SELECT 'A' AS ticker")
+            con.execute(f"CREATE OR REPLACE TABLE {SP500_FUNDAMENTALS_TABLE} AS SELECT '{covered}' AS ticker")
+        refreshed.clear()
+        bootstrap.ensure_order_inputs(db)
+        return len(refreshed)
+
+    assert store("2026-12-24", "2026-12-24", "A") == 0
+    assert store("2026-12-23", "2026-12-24", "A") == store("2026-12-24", "2026-12-23", "A") == 1
+    assert store("2026-12-24", "2026-12-24", "B") == 1  # an interrupted download of the SEC data
 
 
 def _order(symbol: str, side: str) -> dict:

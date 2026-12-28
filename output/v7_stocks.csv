@@ -1,0 +1,51 @@
+Ticker,Company,Sector,V7_Score,Momentum_z,Quality_z,Mom_12m_pct,ROA_pct
+SNDK,Sandisk Corp,Information Technology,2.392,2.45,2.34,518.5,75.3
+V,Visa Inc,Financials,1.869,1.43,2.31,23.7,24.9
+MU,Micron Technology Inc,Information Technology,1.726,1.58,1.87,306.2,43.4
+FAST,Fastenal Co,Industrials,1.579,1.38,1.77,33.2,25.8
+MA,Mastercard Inc,Financials,1.477,1.23,1.73,17.4,29.2
+KO,Coca-Cola Co/The,Consumer Staples,1.309,1.82,0.79,30.7,13.6
+WST,West Pharmaceutical Services Inc,Health Care,1.298,1.49,1.1,50.7,15.7
+MO,Altria Group Inc,Consumer Staples,1.298,1.5,1.09,39.6,23.5
+TRV,Travelers Cos Inc/The,Financials,1.255,2.49,0.02,37.3,5.9
+PSX,Phillips 66,Energy,1.229,2.37,0.09,107.0,14.6
+CTAS,Cintas Corp,Industrials,1.152,1.24,1.06,19.0,19.3
+GRMN,Garmin Ltd,Consumer Discretionary,1.137,1.0,1.28,46.1,16.8
+GWW,WW Grainger Inc,Industrials,1.085,1.35,0.82,46.0,21.4
+VEEV,Veeva Systems Inc,Health Care,1.028,0.84,1.22,28.9,11.2
+BDX,Becton Dickinson & Co,Health Care,1.014,2.15,-0.12,33.4,2.3
+VLO,Valero Energy Corp,Energy,1.005,1.96,0.05,123.7,19.1
+DGX,Quest Diagnostics Inc,Health Care,1.002,1.92,0.08,35.6,6.6
+ATO,Atmos Energy Corp,Utilities,1.0,-0.35,2.35,-1.0,4.4
+AWK,American Water Works Co Inc,Utilities,0.992,0.87,1.12,11.8,3.1
+APA,APA Corp,Energy,0.992,2.02,-0.04,114.8,12.1
+EOG,EOG Resources Inc,Energy,0.95,1.18,0.72,57.6,14.5
+CF,CF Industries Holdings Inc,Materials,0.949,0.54,1.36,52.8,13.6
+HST,Host Hotels & Resorts Inc,Real Estate,0.944,1.85,0.04,56.4,7.3
+TPL,Texas Pacific Land Corp,Energy,0.924,-0.99,2.84,14.7,29.6
+BRK-B,Berkshire Hathaway Inc,Financials,0.922,1.1,0.75,6.0,5.9
+TGT,Target Corp,Consumer Staples,0.917,2.11,-0.27,73.7,7.7
+CVX,Chevron Corp,Energy,0.91,1.73,0.09,59.1,8.1
+REGN,Regeneron Pharmaceuticals Inc,Health Care,0.908,0.74,1.08,4.8,10.8
+SPG,Simon Property Group Inc,Real Estate,0.899,1.19,0.61,21.6,11.5
+WDC,Western Digital Corp,Information Technology,0.898,0.26,1.54,151.1,70.4
+NUE,Nucor Corp,Materials,0.896,1.09,0.7,75.0,9.4
+LIN,Linde PLC,Materials,0.885,1.06,0.72,25.0,8.0
+HAS,Hasbro Inc,Consumer Discretionary,0.882,1.44,0.32,47.9,14.9
+MSI,Motorola Solutions Inc,Information Technology,0.88,2.26,-0.5,34.7,9.9
+COP,ConocoPhillips,Energy,0.877,1.72,0.03,76.1,9.2
+CBOE,Cboe Global Markets Inc,Financials,0.869,0.44,1.3,22.6,13.2
+CSX,CSX Corp,Industrials,0.861,1.22,0.51,49.9,7.9
+EXPD,Expeditors International of Washington Inc,Industrials,0.858,1.36,0.35,36.0,18.0
+MPC,Marathon Petroleum Corp,Energy,0.856,2.25,-0.54,128.2,14.3
+UNP,Union Pacific Corp,Industrials,0.854,0.93,0.78,33.7,10.5
+MNST,Monster Beverage Corp,Consumer Staples,0.838,-0.14,1.81,23.5,18.2
+NDSN,Nordson Corp,Industrials,0.818,0.99,0.65,40.0,9.3
+ILMN,Illumina Inc,Health Care,0.805,1.05,0.56,123.4,13.1
+RVTY,Revvity Inc,Health Care,0.761,1.41,0.11,58.8,2.2
+CPAY,Corpay Inc,Financials,0.759,1.25,0.27,35.7,4.4
+VRTX,Vertex Pharmaceuticals Inc,Health Care,0.708,0.33,1.08,25.0,12.1
+A,Agilent Technologies Inc,Health Care,0.698,0.84,0.56,18.2,10.3
+IEX,IDEX Corp,Industrials,0.685,0.98,0.39,39.6,7.8
+LLY,Eli Lilly & Co,Health Care,0.681,1.04,0.32,25.0,18.6
+TXN,Texas Instruments Inc,Information Technology,0.651,0.77,0.53,92.4,19.3

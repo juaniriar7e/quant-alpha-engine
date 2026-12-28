@@ -167,6 +167,9 @@ def test_dashboard_shows_v7(app: AppTest) -> None:
     assert not app.exception
     assert any("Pre-registered bar" in m.value for m in app.markdown)
     assert any(len(d.value) == v7.N_STOCKS and "V7_Score" in d.value.columns for d in app.dataframe)
+    whole = next(d.value for d in app.dataframe if "Target_Weight_pct" in d.value.columns)
+    assert np.isclose(whole["Target_Weight_pct"].sum(), 100.0, atol=0.5)
+    assert (whole["Stock_Book_pct"] > 0).sum() >= v7.N_STOCKS
 
 
 def test_dashboard_without_v7_results(app: AppTest) -> None:
@@ -179,7 +182,7 @@ def test_dashboard_without_v7_results(app: AppTest) -> None:
 def test_dashboard_survives_an_update_with_old_modules_in_memory(app: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
     import quant_engine.bootstrap as old
 
-    monkeypatch.delattr(old, "ensure_sp500_inputs")  # what a running app has in memory right after a deploy
+    monkeypatch.delattr(old, "ensure_v7_inputs")  # what a running app has in memory right after a deploy
     monkeypatch.setitem(sys.modules, "quant_engine.bootstrap", old)
     monkeypatch.setattr(sys, "_quant_engine_version", 0, raising=False)
     app.run()

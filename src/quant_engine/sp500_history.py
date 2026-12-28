@@ -12,7 +12,6 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
-from quant_engine.edgar_client import load_fundamentals
 from quant_engine.index_update import COMPANIES_TABLE, CURRENT_TABLE, MEMBERS_TABLE, PRICES_TABLE, RENAMES_TABLE, read_live
 from quant_engine.sp500_edgar import load_sp500_fundamentals
 from quant_engine.sp500_universe import load_sp500_prices_wide
@@ -21,6 +20,8 @@ from quant_engine.storage import DEFAULT_DB_PATH, _connect, missing_tables, read
 REFERENCE_DIR = Path(__file__).parent / "reference"
 # Holdings are filed every quarter, 60 days after it ends, so an updated list is at most about 155 days old.
 MAX_SNAPSHOT_AGE_DAYS = 170
+# A ratio a company stopped reporting must become missing, not stay frozen at its last value.
+MAX_FUNDAMENTALS_AGE_DAYS = 400
 
 
 def _read_parquet(name: str) -> pd.DataFrame:
@@ -141,43 +142,24 @@ def load_history_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     return add_missing_filings(load_sp500_fundamentals(db_path), _renames(db_path))
 
 
-# --- V4 stock sleeve -------------------------------------------------------------------------------------------------
+def get_latest_fundamentals_as_of(
+    fund_df: pd.DataFrame,
+    as_of_date: pd.Timestamp,
+) -> pd.DataFrame:
+    """Return the most recent value of each ratio per ticker with `filed_date <= as_of_date` (zero look-ahead).
 
-V4_UNIVERSE_SIZE = 20
-
-
-def load_largest_companies(db_path: Path | None = DEFAULT_DB_PATH) -> pd.DataFrame:
-    """Index weight by company since 2010: snapshot_date, ticker (its largest share class), weight (all classes)."""
-    early = pd.read_csv(REFERENCE_DIR / "sp500_largest_2010_2016.csv", parse_dates=["snapshot_date"])
-    members, companies = load_members(db_path), load_companies(db_path)
-    cik = members["ticker"].map(companies.set_index("ticker")["cik"])
-    company = cik.astype("string").fillna(members["ticker"])
-    recent = (
-        members.assign(company=company)
-        .sort_values(["weight", "ticker"], ascending=[False, True])
-        .groupby(["snapshot_date", "company"], as_index=False)
-        .agg(ticker=("ticker", "first"), weight=("weight", "sum"))
+    Periods that ended more than `MAX_FUNDAMENTALS_AGE_DAYS` before `as_of_date` are ignored.
+    """
+    ts = pd.Timestamp(as_of_date)
+    oldest = ts - pd.Timedelta(days=MAX_FUNDAMENTALS_AGE_DAYS)
+    eligible = fund_df[(fund_df["filed_date"] <= ts) & (fund_df["period_end"] >= oldest)]
+    if eligible.empty:
+        return pd.DataFrame(
+            columns=["ticker", "filed_date", "period_end", "form", "operating_margin", "roa", "equity_ratio"]
+        )
+    latest = (
+        eligible.sort_values(["ticker", "filed_date", "period_end"])
+        .groupby("ticker", as_index=False)
+        .last()
     )
-    early = early.assign(ticker=early["ticker"].replace(_renames(db_path)))
-    out = pd.concat([early, recent[early.columns]], ignore_index=True)
-    return out.sort_values(["snapshot_date", "weight", "ticker"], ascending=[True, False, True], ignore_index=True)
-
-
-def v4_universe_as_of(largest: pd.DataFrame, as_of: pd.Timestamp) -> list[str]:
-    """The V4 stock universe on a date: the largest companies in the latest holdings list known by then."""
-    known = largest[largest["snapshot_date"] <= as_of]
-    if known.empty:
-        return []
-    return known.loc[known["snapshot_date"] == known["snapshot_date"].max(), "ticker"].head(V4_UNIVERSE_SIZE).tolist()
-
-
-def v4_universe_ever(largest: pd.DataFrame) -> list[str]:
-    """Every ticker that was in the V4 universe at some point."""
-    return sorted(set(largest.groupby("snapshot_date").head(V4_UNIVERSE_SIZE)["ticker"]))
-
-
-def load_v4_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
-    """Fundamentals of the V4 stocks, including filings made under an older company id (e.g. Google before Alphabet)."""
-    current = load_fundamentals(db_path)
-    merged = add_missing_filings(current, _renames(db_path))
-    return merged[merged["ticker"].isin(set(current["ticker"]))].reset_index(drop=True)
+    return latest

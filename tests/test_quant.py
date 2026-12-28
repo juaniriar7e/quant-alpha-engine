@@ -103,7 +103,7 @@ def test_rank_buffer_reduces_turnover() -> None:
 
 def test_sec_edgar_point_in_time_zero_lookahead() -> None:
     """A filing with period_end=2023-12-31 and filed_date=2024-02-15 must be invisible on 2024-01-31."""
-    from quant_engine.phase_b import get_latest_fundamentals_as_of
+    from quant_engine.sp500_history import get_latest_fundamentals_as_of
 
     fund_df = pd.DataFrame(
         [
@@ -165,33 +165,6 @@ def test_circuit_breaker_zero_lookahead_and_triggers_on_crash() -> None:
     assert res_crash.circuit_breaker_triggers > res_calm.circuit_breaker_triggers
 
 
-def test_purged_walk_forward_embargo_zero_overlap() -> None:
-    """Purged walk-forward training must enforce >= 21 trading days embargo before test_date."""
-    from quant_engine.ml_alpha import FACTOR_COLS, train_purged_walk_forward_ranker
-
-    dates = pd.bdate_range("2020-01-02", periods=900)
-    month_ends = pd.Series(dates, index=dates).resample("ME").last().tolist()
-    rows = []
-    rng = np.random.default_rng(1)
-    for dt in month_ends:
-        for t in ("A", "B", "C"):
-            rows.append(
-                {
-                    "date": dt,
-                    "ticker": t,
-                    **{c: float(rng.normal()) for c in FACTOR_COLS},
-                    "fwd_21d_vol_adj_rank": float(rng.uniform(-0.5, 0.5)),
-                }
-            )
-    panel = pd.DataFrame(rows)
-    test_dt = month_ends[-1]
-    model = train_purged_walk_forward_ranker(panel, test_dt, dates, embargo_days=21, min_train_months=12)
-    assert model is not None
-    # Verify embargo cutoff exists with strictly >= 21 trading days gap
-    test_pos = dates.get_indexer([test_dt], method="ffill")[0]
-    assert test_pos - 21 >= 0
-
-
 def test_alpaca_live_url_hard_blocked() -> None:
     """Passing a live Alpaca URL must immediately raise RuntimeError."""
     from quant_engine.alpaca_paper import submit_paper_rebalance
@@ -210,6 +183,8 @@ def test_alpaca_no_accidental_short_on_fresh_cash_account() -> None:
     orders = build_safe_rebalance_orders(target_w, equity_usd=100_000.0, current_market_values={})
     assert len(orders) == 4
     assert all(o["side"] == "buy" for o in orders)
+    many = build_safe_rebalance_orders({f"T{i}": 1 / 57 for i in range(57)}, 99_999.99, {})
+    assert 99_999.0 < sum(o["notional"] for o in many) <= 99_999.99  # never more than the account has
     shy_order = next(o for o in orders if o["symbol"] == "SHY")
     assert np.isclose(shy_order["notional"], 40_000.0, atol=1e-2)
 

@@ -10,7 +10,6 @@ were acquired, went bankrupt or were removed. Built on 2026-12-27 from public da
 | `sp500_prices.parquet` | Daily total-return prices, 697 tickers | Yahoo Finance; for 109 delisted companies, closing prices in the SEC fails-to-deliver files plus dividends from their own filings |
 | `sp500_fundamentals.parquet` | Trailing-twelve-month ratios by filing date | SEC companyfacts, joining the old and new company ids after a reorganisation |
 | `sp500_ids.csv` | CUSIP (ISIN for foreign companies) of each ticker, to read new holdings reports | Same filings |
-| `sp500_largest_2010_2016.csv` | The 25 largest companies on 13 earlier dates, for the V4 stock universe | N-30D filings of the same ETF |
 | `sp500_companies.csv` | Name, sector, SEC company id, first and last date seen | SEC; sector from the SIC code when the company is no longer in the index |
 
 Tickers ending in `.OLD` belong to delisted companies.
@@ -21,7 +20,7 @@ Tickers ending in `.OLD` belong to delisted companies.
   (daily correlation 0.997). With today's members instead, it returns 17.33%: that gap is survivorship bias.
 - SEC closing prices matched Yahoo on 99.9% of days for 60 companies that have both.
 - Automatic updates: starting from files cut at September 2025, `index_update.py` rebuilt the next five quarterly lists
-  with no differences, and V7 returned 12.95% a year against 12.98% with the full files.
+  with no differences, and the stock book of V7 returned 12.95% a year against 12.98% with the full files.
 - The fund owns about 1.1% of the shares of each company, which confirms the company ids.
 
 ## Known limits

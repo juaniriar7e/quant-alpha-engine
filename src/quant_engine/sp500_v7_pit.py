@@ -1,6 +1,6 @@
-"""V7: momentum + quality on the point-in-time S&P 500 (no survivorship bias).
+"""The stock book of V7: momentum + quality on the point-in-time S&P 500 (no survivorship bias).
 
-The rules were fixed before the first backtest and are not tuned to its result. Every run is compared with
+The rules were fixed before the first backtest and are not tuned to its result. The report compares it with
 SPY, RSP (a real equal-weight S&P 500 ETF) and random picks that follow the same portfolio rules.
 """
 
@@ -8,26 +8,20 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics
 from quant_engine.data import download_yahoo
-from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
-from quant_engine.phase_b import get_latest_fundamentals_as_of
+from quant_engine.schemas import SAFE_ASSET
 from quant_engine.sp500_history import (
+    get_latest_fundamentals_as_of,
     load_companies,
     load_history_fundamentals,
-    load_history_prices,
     load_members,
     members_as_of,
 )
-from quant_engine.sp500_v6_level1 import _sector_z, _z_clip
-from quant_engine.storage import load_prices_wide
-
-OUTPUT_DIR = Path("output")
 
 N_STOCKS = 50
 KEEP_RANK = 75  # a holding is only sold when it drops below this rank
@@ -37,6 +31,7 @@ TX_COST = 10.0 / 10_000.0  # per side
 LOOKBACK_DAYS = 252
 N_RANDOM = 200
 MIN_COVERAGE = 0.93
+UNTRADED_DAYS = 5  # without prices for this long, a stock no longer trades
 
 
 @dataclass(frozen=True)
@@ -44,6 +39,18 @@ class Portfolio:
     returns: pd.Series
     holdings: dict[pd.Timestamp, list[str]]
     annual_turnover: float  # one-way
+    weights: dict[str, float]  # from the last close on
+
+
+def _z_clip(s: pd.Series, clip: float = 3.0) -> pd.Series:
+    std = float(s.std(ddof=1))
+    if not np.isfinite(std) or std == 0.0:
+        return pd.Series(0.0, index=s.index)
+    return ((s - float(s.mean())) / std).clip(-clip, clip)
+
+
+def _sector_z(df: pd.DataFrame, col: str) -> pd.Series:
+    return df.groupby("sector")[col].transform(lambda g: _z_clip(g.fillna(g.median())))
 
 
 def score_snapshots(
@@ -125,7 +132,8 @@ class Simulator:
             target = np.zeros(len(self.col))
             target[[self.col[t] for t in picks[dt]]] = 1.0 / len(picks[dt])
             trade = float(np.abs(target - drifted).sum())
-            if len(days) == 0:
+            if len(days) == 0:  # chosen at the last close
+                drifted = target
                 continue
             traded += trade
             value = np.nansum(growth * target, axis=1)
@@ -134,18 +142,27 @@ class Simulator:
             parts.append(pd.Series(daily, index=days))
             drifted = np.nan_to_num(growth[-1]) * target / value[-1]
         returns = pd.concat(parts)
-        return Portfolio(returns, picks, traded / 2.0 / (len(returns) / 252.0))
+        weights = {t: float(drifted[i]) for t, i in self.col.items() if drifted[i] > 0}
+        return Portfolio(returns, picks, traded / 2.0 / (len(returns) / 252.0), weights)
 
 
 def pick_portfolios(
-    snaps: dict[pd.Timestamp, pd.DataFrame], ranking: dict[pd.Timestamp, list[str]] | None = None
+    snaps: dict[pd.Timestamp, pd.DataFrame],
+    ranking: dict[pd.Timestamp, list[str]] | None = None,
+    recorded: dict[pd.Timestamp, list[str]] | None = None,
 ) -> dict[pd.Timestamp, list[str]]:
-    """Portfolios for each date, from the V7 score or from another ranking (best first)."""
+    """Portfolios for each date, from the V7 score or from another ranking (best first).
+
+    The dates in `recorded` keep the stocks that were chosen at the time.
+    """
     held: set[str] = set()
     out: dict[pd.Timestamp, list[str]] = {}
     for dt, snap in snaps.items():
         ranked = snap.index.tolist() if ranking is None else ranking[dt]
-        out[dt] = select(ranked, dict(zip(snap.index, snap["sector"])), held)
+        if recorded and dt in recorded:
+            out[dt] = recorded[dt]
+        else:
+            out[dt] = select(ranked, dict(zip(snap.index, snap["sector"])), held)
         held = set(out[dt])
     return out
 
@@ -176,7 +193,7 @@ def matched_persistence(sim: Simulator, snaps: dict[pd.Timestamp, pd.DataFrame],
     return min(gap, key=gap.__getitem__)
 
 
-def _load_rsp(index: pd.DatetimeIndex) -> pd.Series | None:
+def load_rsp(index: pd.DatetimeIndex) -> pd.Series | None:
     """Daily total returns of RSP, the real equal-weight S&P 500 ETF. None if the download fails."""
     try:
         start = (index[0] - pd.Timedelta(days=10)).date().isoformat()
@@ -201,26 +218,71 @@ def verdict(sharpe: float, spy: float, rsp: float | None, random_p95: float) -> 
     return "PASSED" if not failed else f"NOT PASSED (does not beat {', '.join(failed)})"
 
 
-def main() -> None:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    prices = load_history_prices()
+@dataclass(frozen=True)
+class StockBook:
+    """The backtest of the stock book, with what is needed to explain it."""
+
+    portfolio: Portfolio
+    weights: dict[str, float]  # what can be traded from the last close on
+    snaps: dict[pd.Timestamp, pd.DataFrame]
+    simulator: Simulator
+    members: pd.DataFrame
+    companies: pd.DataFrame
+    coverage: float  # lowest monthly share of index members with data
+
+    @property
+    def last_signal(self) -> pd.Timestamp:
+        return self.simulator.dates[-1]
+
+    def table(self) -> pd.DataFrame:
+        """The stocks of the last signal, best first."""
+        picks = self.portfolio.holdings[self.last_signal]
+        rows = self.snaps[self.last_signal].reindex(picks).sort_values("score", ascending=False)
+        names = self.companies.drop_duplicates("ticker").set_index("ticker")["name"]
+        return pd.DataFrame(
+            {
+                "Ticker": rows.index,
+                "Company": names.reindex(rows.index).to_numpy(),
+                "Sector": rows["sector"].to_numpy(),
+                "V7_Score": rows["score"].round(3).to_numpy(),
+                "Momentum_z": rows["momentum_z"].round(2).to_numpy(),
+                "Quality_z": rows["quality_z"].round(2).to_numpy(),
+                "Mom_12m_pct": (rows["mom_12m"] * 100).round(1).to_numpy(),
+                "ROA_pct": (rows["roa"] * 100).round(1).to_numpy(),
+            }
+        )
+
+
+def run_stock_book(prices: pd.DataFrame, recorded: dict[pd.Timestamp, list[str]] | None = None) -> StockBook:
+    """Backtest on the stored data. `recorded` has the stocks already chosen at past signals."""
     members, companies = load_members(), load_companies()
-    dates = [d for d in sorted(_month_end_trading_dates(prices.index)) if prices.index.get_loc(d) > LOOKBACK_DAYS]
+    month_ends = sorted(_month_end_trading_dates(prices.index, complete_only=True))
+    dates = [d for d in month_ends if prices.index.get_loc(d) > LOOKBACK_DAYS]
     snaps = score_snapshots(prices, load_history_fundamentals(), members, companies, dates)
     coverage = min(len(snap) / len(members_as_of(members, companies, dt)) for dt, snap in snaps.items())
     if coverage < MIN_COVERAGE:
         raise RuntimeError(f"Only {coverage:.0%} of index members have data in some month; refresh the inputs first.")
+    picks = pick_portfolios(snaps, recorded=recorded)
+    unknown = sorted({t for chosen in picks.values() for t in chosen} - set(prices.columns))
+    if unknown:
+        raise RuntimeError(f"There are no prices for {', '.join(unknown)}, which the portfolio holds; try again later.")
 
     sim = Simulator(prices, dates)
-    v7 = sim.run(pick_portfolios(snaps))
-    index = v7.returns.index
-    etf = load_prices_wide()
-    spy = etf["SPY"].pct_change().reindex(index).fillna(0.0)
-    rf = etf["SHY"].pct_change().reindex(index).fillna(0.0)
-    rsp = _load_rsp(index)
+    portfolio = sim.run(picks)
+    # The money of a company that was bought or closed waits in the safe asset until the next signal.
+    trading = prices[list(portfolio.weights)].iloc[-UNTRADED_DAYS:].notna().any()
+    weights = {t: w for t, w in portfolio.weights.items() if trading[t]}
+    waiting = 1.0 - sum(weights.values())
+    if waiting > 1e-9:
+        weights[SAFE_ASSET] = waiting
+    return StockBook(portfolio, weights, snaps, sim, members, companies, coverage)
 
-    persistence = matched_persistence(sim, snaps, v7.annual_turnover)
-    random_runs = pd.DataFrame(
+
+def random_book_metrics(book: StockBook, rf: pd.Series) -> pd.DataFrame:
+    """Performance of `N_RANDOM` books with the same rules and turnover, but random picks."""
+    sim, snaps = book.simulator, book.snaps
+    persistence = matched_persistence(sim, snaps, book.portfolio.annual_turnover)
+    return pd.DataFrame(
         [
             compute_performance_metrics(
                 sim.run(pick_portfolios(snaps, random_rankings(snaps, persistence, seed))).returns, rf_returns=rf
@@ -228,88 +290,3 @@ def main() -> None:
             for seed in range(N_RANDOM)
         ]
     )
-
-    curves = {"SP500_V7_PIT": v7.returns, "SPY_BuyHold": spy}
-    if rsp is not None:
-        curves["RSP_EqualWeight_ETF"] = rsp
-    metrics = {name: compute_performance_metrics(r, rf_returns=rf) for name, r in curves.items()}
-    m = metrics["SP500_V7_PIT"]
-    random_p95 = float(random_runs["sharpe"].quantile(0.95))
-    result = verdict(
-        m["sharpe"], metrics["SPY_BuyHold"]["sharpe"], metrics.get("RSP_EqualWeight_ETF", {}).get("sharpe"), random_p95
-    )
-    beaten = float((random_runs["sharpe"] < m["sharpe"]).mean())
-
-    snapshot, history_end = members["snapshot_date"].max(), load_members(current=False)["snapshot_date"].max()
-    lines = [
-        "# V7 — Point-in-Time S&P 500 Momentum + Quality",
-        "",
-        f"- **Evaluation Window:** `{index[0].date()}` to `{index[-1].date()}`",
-        f"- **Pre-registered bar:** `{result}`",
-        "- **Universe:** index members on each date, including companies that later left it (no survivorship bias)",
-        f"- **Latest Membership List:** `{snapshot.date()}` | quarterly history up to `{history_end.date()}` | lowest monthly data coverage `{coverage:.1%}`",
-        f"- **Rules:** `{N_STOCKS}` stocks, equal weight, max `{MAX_PER_SECTOR}` per sector, monthly, sold below rank `{KEEP_RANK}`",
-        f"- **Tx Cost:** `10 bps`/side | one-way turnover `{v7.annual_turnover:.1f}x` per year",
-        FUNDAMENTALS_BASIS_LINE,
-        "",
-        "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
-        "| :--- | :---: | :---: | :---: | :---: | :---: |",
-    ]
-    for name, x in metrics.items():
-        lines.append(
-            f"| **{name}** | {x['cagr']*100:.2f}% | {x['ann_vol']*100:.2f}% | {x['sharpe']:.2f} | "
-            f"{x['calmar']:.2f} | {x['max_drawdown']*100:.2f}% |"
-        )
-    r = random_runs.mean()
-    lines += [
-        f"| Random picks (mean of {N_RANDOM}) | {r['cagr']*100:.2f}% | {r['ann_vol']*100:.2f}% | {r['sharpe']:.2f} | "
-        f"{r['calmar']:.2f} | {r['max_drawdown']*100:.2f}% |",
-        "",
-        f"V7 has a higher Sharpe than `{beaten:.0%}` of random portfolios built with the same rules "
-        f"(95th percentile: `{random_p95:.2f}`).",
-        "",
-        "> **Caveats:** momentum + quality was chosen after seeing V6 variants on overlapping years, so this is not a "
-        "clean out-of-sample test. Prices of delisted companies come from SEC files and their dividends are estimated. "
-        "Two banks that do not file with the SEC (First Republic, Signature) cannot be scored.",
-        "",
-    ]
-
-    latest = dates[-1]
-    names = companies.set_index("ticker")["name"]
-    table = snaps[latest].loc[v7.holdings[latest]]
-    picks = pd.DataFrame(
-        {
-            "Ticker": table.index,
-            "Company": names.reindex(table.index).to_numpy(),
-            "Sector": table["sector"].to_numpy(),
-            "V7_Score": table["score"].round(3).to_numpy(),
-            "Momentum_z": table["momentum_z"].round(2).to_numpy(),
-            "Quality_z": table["quality_z"].round(2).to_numpy(),
-            "Mom_12m_pct": (table["mom_12m"] * 100).round(1).to_numpy(),
-            "ROA_pct": (table["roa"] * 100).round(1).to_numpy(),
-            "Target_Weight_pct": round(100.0 / len(table), 2),
-        }
-    ).sort_values("V7_Score", ascending=False)
-    picks.to_csv(OUTPUT_DIR / "v7_portfolio.csv", index=False)
-    lines += [
-        f"## Portfolio (As of {latest.date()})",
-        "",
-        "| Ticker | Company | Sector | Score | 12m Mom % | ROA % |",
-        "| :--- | :--- | :--- | :---: | :---: | :---: |",
-    ]
-    for _, p in picks.iterrows():
-        lines.append(
-            f"| **{p['Ticker']}** | {p['Company']} | {p['Sector']} | {p['V7_Score']:.2f} | "
-            f"{p['Mom_12m_pct']:.1f}% | {p['ROA_pct']:.1f}% |"
-        )
-
-    growth = (1.0 + pd.DataFrame(curves)).cumprod().resample("ME").last()
-    growth.index = growth.index.date
-    growth.round(4).to_csv(OUTPUT_DIR / "v7_growth.csv", index_label="month")
-    report = "\n".join(lines) + "\n"
-    (OUTPUT_DIR / "v7_tearsheet.md").write_text(report)
-    print(report)
-
-
-if __name__ == "__main__":
-    main()

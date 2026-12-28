@@ -1,0 +1,336 @@
+{
+  "as_of": "2026-12-24",
+  "last_signal": "2026-11-30",
+  "weights": [
+    {
+      "Ticker": "SPY",
+      "ETF_Engine_pct": 21.21,
+      "Stock_Book_pct": 0.0,
+      "Target_Weight_pct": 21.21
+    },
+    {
+      "Ticker": "SHY",
+      "ETF_Engine_pct": 18.23,
+      "Stock_Book_pct": 0.0,
+      "Target_Weight_pct": 18.23
+    },
+    {
+      "Ticker": "XLP",
+      "ETF_Engine_pct": 7.36,
+      "Stock_Book_pct": 0.0,
+      "Target_Weight_pct": 7.36
+    },
+    {
+      "Ticker": "XLE",
+      "ETF_Engine_pct": 6.87,
+      "Stock_Book_pct": 0.0,
+      "Target_Weight_pct": 6.87
+    },
+    {
+      "Ticker": "XLV",
+      "ETF_Engine_pct": 6.33,
+      "Stock_Book_pct": 0.0,
+      "Target_Weight_pct": 6.33
+    },
+    {
+      "Ticker": "WDC",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.89,
+      "Target_Weight_pct": 0.89
+    },
+    {
+      "Ticker": "MU",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.87,
+      "Target_Weight_pct": 0.87
+    },
+    {
+      "Ticker": "ILMN",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.87,
+      "Target_Weight_pct": 0.87
+    },
+    {
+      "Ticker": "REGN",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.86,
+      "Target_Weight_pct": 0.86
+    },
+    {
+      "Ticker": "VLO",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.85,
+      "Target_Weight_pct": 0.85
+    },
+    {
+      "Ticker": "NUE",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.84,
+      "Target_Weight_pct": 0.84
+    },
+    {
+      "Ticker": "MNST",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.83,
+      "Target_Weight_pct": 0.83
+    },
+    {
+      "Ticker": "TPL",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.83,
+      "Target_Weight_pct": 0.83
+    },
+    {
+      "Ticker": "V",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.83,
+      "Target_Weight_pct": 0.83
+    },
+    {
+      "Ticker": "MSI",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.83,
+      "Target_Weight_pct": 0.83
+    },
+    {
+      "Ticker": "CBOE",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.83,
+      "Target_Weight_pct": 0.83
+    },
+    {
+      "Ticker": "CPAY",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "VEEV",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "WST",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "MA",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "TXN",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "DGX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "RVTY",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.82,
+      "Target_Weight_pct": 0.82
+    },
+    {
+      "Ticker": "PSX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.81,
+      "Target_Weight_pct": 0.81
+    },
+    {
+      "Ticker": "BRK-B",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.81,
+      "Target_Weight_pct": 0.81
+    },
+    {
+      "Ticker": "EXPD",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.81,
+      "Target_Weight_pct": 0.81
+    },
+    {
+      "Ticker": "A",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.81,
+      "Target_Weight_pct": 0.81
+    },
+    {
+      "Ticker": "VRTX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.8,
+      "Target_Weight_pct": 0.8
+    },
+    {
+      "Ticker": "MO",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.8,
+      "Target_Weight_pct": 0.8
+    },
+    {
+      "Ticker": "CTAS",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.8,
+      "Target_Weight_pct": 0.8
+    },
+    {
+      "Ticker": "AWK",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.8,
+      "Target_Weight_pct": 0.8
+    },
+    {
+      "Ticker": "NDSN",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.8,
+      "Target_Weight_pct": 0.8
+    },
+    {
+      "Ticker": "GWW",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.79,
+      "Target_Weight_pct": 0.79
+    },
+    {
+      "Ticker": "GRMN",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.79,
+      "Target_Weight_pct": 0.79
+    },
+    {
+      "Ticker": "IEX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.79,
+      "Target_Weight_pct": 0.79
+    },
+    {
+      "Ticker": "FAST",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.79,
+      "Target_Weight_pct": 0.79
+    },
+    {
+      "Ticker": "CVX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.78,
+      "Target_Weight_pct": 0.78
+    },
+    {
+      "Ticker": "KO",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.78,
+      "Target_Weight_pct": 0.78
+    },
+    {
+      "Ticker": "MPC",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.78,
+      "Target_Weight_pct": 0.78
+    },
+    {
+      "Ticker": "BDX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.78,
+      "Target_Weight_pct": 0.78
+    },
+    {
+      "Ticker": "COP",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.78,
+      "Target_Weight_pct": 0.78
+    },
+    {
+      "Ticker": "EOG",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "UNP",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "ATO",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "SNDK",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "SPG",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "LLY",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "CSX",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.77,
+      "Target_Weight_pct": 0.77
+    },
+    {
+      "Ticker": "HST",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.76,
+      "Target_Weight_pct": 0.76
+    },
+    {
+      "Ticker": "LIN",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.76,
+      "Target_Weight_pct": 0.76
+    },
+    {
+      "Ticker": "HAS",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.76,
+      "Target_Weight_pct": 0.76
+    },
+    {
+      "Ticker": "TRV",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.76,
+      "Target_Weight_pct": 0.76
+    },
+    {
+      "Ticker": "CF",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.74,
+      "Target_Weight_pct": 0.74
+    },
+    {
+      "Ticker": "TGT",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.73,
+      "Target_Weight_pct": 0.73
+    },
+    {
+      "Ticker": "APA",
+      "ETF_Engine_pct": 0.0,
+      "Stock_Book_pct": 0.71,
+      "Target_Weight_pct": 0.71
+    }
+  ]
+}
