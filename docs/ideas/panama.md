@@ -21,8 +21,8 @@ Ejemplo con 50 USD guardados cada mes entre febrero de 2017 y diciembre de 2026 
 | **Cada 12 meses, 40 USD** | **400** | **11,088** | **8,467** |
 | Cada mes, 5 USD | 595 | 11,385 | 8,508 |
 
-- Enviar 50 USD cada mes pagando 40 hace perder dinero incluso en años muy buenos. Juntarlo y enviarlo una vez al año lo arregla casi todo.
-- **Regla propuesta:** no enviar hasta que el coste sea menos del 2% del envío (con 40 USD, a partir de 2,000 USD).
+- Enviar 50 USD cada mes pagando 40 hace perder dinero incluso en años muy buenos. Juntarlo y enviarlo una vez al año recupera la mayor parte.
+- **Regla propuesta:** juntar el dinero y enviarlo una vez al año, o dos si se ahorran 200 USD al mes o más. Con 50, 100 o 200 USD al mes, enviar cada 6, 8, 10 o 12 meses dio resultados parecidos (5% de diferencia como mucho). Esperar varios años para bajar más el coste no compensó.
 - Antes de impuestos y con rebalanceo anual. Fueron años muy buenos para SPY: no es una previsión.
 
 ## Escalones
