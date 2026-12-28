@@ -110,3 +110,7 @@ Las reglas de las 50 acciones y su listón se fijaron antes de la primera corrid
 ```bash
 uv run pytest -v
 ```
+
+## Ideas a futuro
+
+- [Plan de inversión sencillo para Panamá](docs/ideas/panama.md): documentado, sin construir.
