@@ -1,7 +1,7 @@
 # Level 1 Complete (V6) — S&P 500 Macro-Gated + Accruals + Delta-ROA Tearsheet
 
 - **Evaluation Window:** `2017-01-31` to `2026-12-24`
-- **SEC Companies in Panel:** `701`
+- **SEC Companies in Panel:** `699`
 - **Macro Brake Months:** V6=`13` (VIX/HY/Breadth) | V5=`9` (VIX only)
 - **HY Spread History:** starts `2023-12-26` (FRED); before that the brake uses only VIX and Breadth
 - **Tx Cost:** `10 bps`/side | `vol_63d <= 65%` | `max_per_sector=3` | `15%` Ledoit-Wolf Vol Target
