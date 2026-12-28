@@ -45,9 +45,11 @@ from quant_engine.alpaca_paper import (
     rebalance_paper_account,
     sync_tca_from_alpaca,
 )
+from quant_engine.auto_paper import LOG_PATH as AUTO_LOG_PATH, read_log
 from quant_engine.bootstrap import ensure_order_inputs, ensure_sp500_inputs, ensure_v4_inputs
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
 from quant_engine.index_update import ensure_index_members
+from quant_engine.market_calendar import SESSION, last_completed_session
 from quant_engine.sp500_history import load_members, snapshot_is_old
 from quant_engine.sp500_v6_level1 import macro_brake_status
 from quant_engine.storage import DEFAULT_DB_PATH
@@ -123,6 +125,40 @@ def _render_v4_portfolio(path: Path) -> None:
         "Between signals the weights only drift with prices, unless the risk circuit breaker acts."
     )
     st.dataframe(pd.DataFrame(data["weights"]), use_container_width=True, hide_index=True)
+
+
+def _render_auto_paper(path: Path) -> None:
+    st.subheader("Automatic Paper Trading")
+    log = read_log(path)
+    if log.empty:
+        st.info(
+            "Not running yet. Add the repository secrets APCA_API_KEY_ID and APCA_API_SECRET_KEY in GitHub "
+            "(Settings > Secrets and variables > Actions). It then trades by itself on every market day."
+        )
+        return
+    first, last = log.iloc[0], log.iloc[-1]
+    account = log["equity"] / first["equity"]
+    st.caption(f"Since the close of {first['date'].date()}, up to the close of {last['date'].date()}. GitHub Actions runs it every market day.")
+    if last["date"] < last_completed_session() - 3 * SESSION:
+        st.warning("No run has been recorded for more than three market days. Check the Actions tab in GitHub.")
+    if last["failed"]:
+        st.warning(f"{int(last['failed'])} orders were not placed in the last run. The next one tries again.")
+    columns = st.columns(4)
+    columns[0].metric("Account Equity", f"${last['equity']:,.2f}")
+    for column, name, growth in zip(columns[1:], ("Account", "V4 Backtest", "SPY"), (account, log["v4_model"], log["spy"]), strict=True):
+        known = growth.dropna()
+        column.metric(f"{name} Return", f"{known.iloc[-1] - 1:+.2%}" if len(known) else "N/A")
+    if len(log) > 1:
+        curves = pd.DataFrame({"date": log["date"], "Account": account, "V4 Backtest": log["v4_model"], "SPY": log["spy"]})
+        chart = alt.Chart(curves.melt("date", var_name="Portfolio", value_name="value").dropna()).mark_line().encode(
+            x=alt.X("date:T", title=None),
+            y=alt.Y("value:Q", title="Growth of $1", scale=alt.Scale(zero=False)),
+            color=alt.Color("Portfolio:N", legend=alt.Legend(orient="bottom", title=None)),
+            tooltip=["Portfolio", alt.Tooltip("date:T", format="%d %b %Y"), alt.Tooltip("value:Q", format=".4f")],
+        )
+        st.altair_chart(chart, use_container_width=True)
+    table = log.assign(date=log["date"].dt.date).sort_values("date", ascending=False)
+    st.dataframe(table, use_container_width=True, hide_index=True)
 
 
 def _secret(name: str) -> str | None:
@@ -358,6 +394,8 @@ def render_dashboard() -> None:
                 st.markdown(pb_os.read_text())
 
     with tab3:
+        _render_auto_paper(AUTO_LOG_PATH)
+        st.divider()
         st.subheader("Paper Order Ledger (paper_order_ledger)")
         ledger_df = _query_duckdb_safe("SELECT * FROM paper_order_ledger ORDER BY logged_at DESC LIMIT 200")
         if ledger_df.empty:
@@ -429,6 +467,8 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
 3. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed). The target is the portfolio the V4 backtest holds now, so it only changes with the month-end signal or the circuit breaker. If the prices are not from the last session, they are downloaded first.
 4. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code). It refuses while earlier orders are still open, so nothing is bought twice.
 5. **Sync Alpaca TCA Fills:** After market orders fill, click `Sync Alpaca TCA Fills` to record actual fill prices and realized slippage in the **Paper Ledger & TCA** tab.
+
+**Without pressing anything:** once the Alpaca paper keys are saved as repository secrets in GitHub, the `Paper trading` workflow does steps 3 and 4 by itself on every market day and records the account next to the backtest and SPY in the **Paper Ledger & TCA** tab. It only sends orders when at least 2% of the account differs from the V4 portfolio.
 
 ---
 

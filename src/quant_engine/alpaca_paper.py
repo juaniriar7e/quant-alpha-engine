@@ -27,7 +27,7 @@ import pandas as pd
 
 from quant_engine.backtest import run_backtest
 from quant_engine.market_calendar import SESSION, last_completed_session
-from quant_engine.ml_alpha import run_v4
+from quant_engine.ml_alpha import V4Run, run_v4
 from quant_engine.schemas import StrategyConfig
 from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide, missing_tables
 
@@ -43,6 +43,16 @@ class TcaSyncResult(NamedTuple):
     logged: int
     already_logged: int
     no_reference_price: int
+
+
+class PaperAccount(NamedTuple):
+    """The paper account, by ticker."""
+
+    equity: float
+    last_equity: float  # at the last close
+    market_values: dict[str, float]
+    quantities: dict[str, str]  # shares, exactly as Alpaca writes them
+    last_weights: dict[str, float]  # share of the account at the prices of the last close
 
 
 def _assert_paper_url(base_url: str) -> None:
@@ -84,23 +94,25 @@ def _alpaca_request(method: str, path: str, base_url: str = PAPER_BASE_URL, body
         return json.loads(resp.read().decode("utf-8"))
 
 
-def fetch_alpaca_account_and_positions(
-    base_url: str = PAPER_BASE_URL,
-) -> tuple[float, dict[str, float], dict[str, float]]:
-    """Fetch live paper equity and held positions. Returns (equity_usd, weights, market_values)."""
+def fetch_alpaca_account_and_positions(base_url: str = PAPER_BASE_URL) -> PaperAccount:
+    """Read the paper account and its positions."""
     _assert_paper_url(base_url)
     acct = _alpaca_request("GET", "/v2/account", base_url=base_url)
-    equity_usd = float(acct["equity"])
-    positions = _alpaca_request("GET", "/v2/positions", base_url=base_url)
-
-    mkt_vals: dict[str, float] = {}
-    weights: dict[str, float] = {}
-    for pos in positions:
+    equity = float(acct["equity"])
+    last_equity = float(acct.get("last_equity") or equity)
+    values: dict[str, float] = {}
+    quantities: dict[str, str] = {}
+    last_weights: dict[str, float] = {}
+    for pos in _alpaca_request("GET", "/v2/positions", base_url=base_url):
         sym = _app_symbol(pos["symbol"])
-        mv = max(0.0, float(pos.get("market_value", 0.0)))
-        mkt_vals[sym] = mv
-        weights[sym] = (mv / equity_usd) if equity_usd > 0 else 0.0
-    return equity_usd, weights, mkt_vals
+        values[sym] = max(0.0, float(pos.get("market_value") or 0.0))
+        at_last_close = values[sym]
+        if pos.get("qty"):
+            quantities[sym] = str(pos["qty"])
+            if pos.get("lastday_price"):
+                at_last_close = max(0.0, float(pos["qty"]) * float(pos["lastday_price"]))
+        last_weights[sym] = at_last_close / last_equity if last_equity > 0 else 0.0
+    return PaperAccount(equity, last_equity, values, quantities, last_weights)
 
 
 def build_safe_rebalance_orders(
@@ -108,8 +120,13 @@ def build_safe_rebalance_orders(
     equity_usd: float,
     current_market_values: dict[str, float],
     min_trade_usd: float = 10.0,
+    quantities: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """Compute strictly no-short rebalance orders ordered SELL-first, then BUY."""
+    """Compute strictly no-short rebalance orders ordered SELL-first, then BUY.
+
+    A position that leaves the portfolio is sold by its number of shares, if known: an amount in dollars could exceed what
+    is held when the price moves, and the sale would be rejected.
+    """
     sells: list[dict[str, Any]] = []
     buys: list[dict[str, Any]] = []
 
@@ -139,6 +156,8 @@ def build_safe_rebalance_orders(
                         "current_value": round(cur_mv, 2),
                     }
                 )
+                if tgt_w == 0.0 and quantities and sym in quantities:
+                    sells[-1]["qty"] = quantities[sym]
         else:
             buys.append(
                 {
@@ -230,21 +249,24 @@ def submit_paper_rebalance(
             "side": o["side"],
             "type": o.get("type", "market"),
             "time_in_force": o.get("time_in_force", "day"),
-            "notional": round(float(o["notional"]), 2),
         }
+        if o.get("qty"):
+            payload["qty"] = o["qty"]
+        else:
+            payload["notional"] = round(float(o["notional"]), 2)
         if o.get("ref_price") and o.get("as_of"):
             payload["client_order_id"] = _make_client_order_id(o["as_of"], o["ref_price"])
         if dry_run:
             results.append({"status": "DRY_RUN", **o})
         elif sale_failed and o["side"] == "buy":
-            results.append({**payload, "status": "SKIPPED", "reason": "a sale failed"})
+            results.append({**o, "status": "SKIPPED", "reason": "a sale failed"})
         else:
             try:
                 resp = _alpaca_request("POST", "/v2/orders", base_url=base_url, body=payload)
-                results.append({"status": "SUBMITTED", "id": resp.get("id"), **payload})
+                results.append({"status": "SUBMITTED", "id": resp.get("id"), **o})
             except OSError as exc:  # includes HTTP errors and timeouts
                 reason = exc.read().decode("utf-8", "replace")[:200] if isinstance(exc, urllib.error.HTTPError) else str(exc)
-                results.append({**payload, "status": "FAILED", "reason": reason})
+                results.append({**o, "status": "FAILED", "reason": reason})
                 sale_failed = sale_failed or o["side"] == "sell"
     return results
 
@@ -373,18 +395,18 @@ def _check_inputs(last_price: pd.Timestamp, macro_wide: pd.DataFrame, today: pd.
         raise RuntimeError("The VIX data is missing or old, so the risk brakes cannot be evaluated; try again later.")
 
 
-def compute_v4_target_weights(mode: str = "combined") -> tuple[str, dict[str, float]]:
+def compute_v4_target_weights(mode: str = "combined", run: V4Run | None = None) -> tuple[str, dict[str, float]]:
     """The portfolio the V4 backtest holds now, for `--mode combined` (60/40) or `--mode etf`.
 
     It replays the backtest up to the last close, so every rule applies to the orders too: monthly signals only,
-    rank buffer, no-trade band, VIX brake, circuit breaker and the IEF/SHY choice.
+    rank buffer, no-trade band, VIX brake, circuit breaker and the IEF/SHY choice. `run` is a backtest already computed.
     """
     macro_wide = load_macro_wide()
     if mode == "etf":
         etf = run_backtest(load_prices_wide(), macro_wide, cfg=StrategyConfig())
         as_of, weights = etf.daily_returns.index[-1], etf.final_weights
     else:
-        run = run_v4()
+        run = run or run_v4()
         as_of, weights = run.as_of, run.target_weights
     _check_inputs(as_of, macro_wide)
     weights = {t: w for t, w in weights.items() if w > 1e-4}
@@ -402,19 +424,41 @@ def _check_no_open_orders(base_url: str) -> None:
         )
 
 
-def rebalance_paper_account(mode: str = "combined", execute: bool = False, base_url: str = PAPER_BASE_URL) -> dict[str, Any]:
-    """Preview (default) or submit the orders that take the paper account to the V4 portfolio."""
+def deviation(targets: dict[str, float], held: dict[str, float]) -> float:
+    """Share of the account that is not where the targets want it, counting cash: 0 = identical, 1 = nothing in common."""
+    cash = sum(targets.values()) - sum(held.values())
+    return (sum(abs(targets.get(t, 0.0) - held.get(t, 0.0)) for t in {*targets, *held}) + abs(cash)) / 2.0
+
+
+def rebalance_paper_account(
+    mode: str = "combined",
+    execute: bool = False,
+    base_url: str = PAPER_BASE_URL,
+    run: V4Run | None = None,
+    min_deviation: float = 0.0,
+) -> dict[str, Any]:
+    """Preview (default) or submit the orders that take the paper account to the V4 portfolio.
+
+    No order is sent if the account differed from it by less than `min_deviation` at the last close. Today's prices are left
+    out of that comparison: a big move at the open is not a change of portfolio.
+    """
     if execute:
         _check_no_open_orders(base_url)
-    equity_usd, _weights, market_values = fetch_alpaca_account_and_positions(base_url=base_url)
-    as_of, targets = compute_v4_target_weights(mode=mode)
-    orders = attach_reference_prices(build_safe_rebalance_orders(targets, equity_usd, market_values), as_of)
+    account = fetch_alpaca_account_and_positions(base_url=base_url)
+    as_of, targets = compute_v4_target_weights(mode=mode, run=run)
+    gap = deviation(targets, account.last_weights)
+    orders: list[dict[str, Any]] = []
+    if gap >= min_deviation:
+        orders = build_safe_rebalance_orders(targets, account.equity, account.market_values, quantities=account.quantities)
+    orders = attach_reference_prices(orders, as_of)
     return {
         "as_of": as_of,
         "mode": mode,
         "execute": execute,
-        "equity_usd": equity_usd,
-        "held_positions": len(market_values),
+        "equity_usd": account.equity,
+        "last_equity": account.last_equity,
+        "held_positions": len(account.market_values),
+        "deviation": gap,
         "orders": submit_paper_rebalance(orders, base_url=base_url, dry_run=not execute),
     }
 

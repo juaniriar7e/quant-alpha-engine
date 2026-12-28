@@ -61,6 +61,18 @@ set -a && source ~/.config/alpaca/paper.env && set +a
   uv run python -m quant_engine.alpaca_paper --sync-tca
   ```
 
+### 5. Paper trading automático (GitHub Actions)
+`.github/workflows/paper-trading.yml` ejecuta `quant_engine.auto_paper` cada día de mercado, hacia las 10:23 de Nueva York (11:23 en verano), con un segundo intento tres horas después:
+1. Descarga los datos y repite el backtest V4 hasta el último cierre.
+2. Compara la cuenta paper con la cartera del backtest. Solo envía órdenes si al menos un 2% de la cuenta está fuera de sitio: la primera vez, con cada señal mensual, si salta el freno de riesgo o si una orden falló.
+3. Apunta en `output/paper_account.csv` el valor de la cuenta al último cierre, junto al del backtest y SPY. La pestaña **Paper Ledger & TCA** lo muestra.
+
+**Activarlo:** en GitHub, *Settings > Secrets and variables > Actions > New repository secret*, crea `APCA_API_KEY_ID` y `APCA_API_SECRET_KEY` con las claves **paper**. Sin ellas no hace nada.
+**Probarlo sin órdenes:** *Actions > Paper trading > Run workflow*, con la casilla sin marcar.
+**Pararlo:** *Actions > Paper trading > ⋯ > Disable workflow*. Las posiciones se quedan como estén.
+
+Si una ejecución falla, abre un aviso en *Issues* y lo cierra cuando vuelve a funcionar. El repositorio es público, así que también lo son el valor de la cuenta paper y sus órdenes; las claves no.
+
 ### 5. Launch Visual Dashboard (Control Tower)
 ```bash
 uv run streamlit run src/quant_engine/dashboard.py
