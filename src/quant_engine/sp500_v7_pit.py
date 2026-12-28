@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import yfinance as yf
 
 from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics
+from quant_engine.data import download_yahoo
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
 from quant_engine.phase_b import get_latest_fundamentals_as_of
 from quant_engine.sp500_history import (
@@ -180,7 +180,7 @@ def _load_rsp(index: pd.DatetimeIndex) -> pd.Series | None:
     """Daily total returns of RSP, the real equal-weight S&P 500 ETF. None if the download fails."""
     try:
         start = (index[0] - pd.Timedelta(days=10)).date().isoformat()
-        close = yf.download("RSP", start=start, auto_adjust=True, progress=False)["Close"].squeeze("columns")
+        close = download_yahoo(["RSP"], start)[0]["RSP"]
     except Exception as exc:
         print(f"[V7] Warning: RSP could not be downloaded ({exc}).")
         return None

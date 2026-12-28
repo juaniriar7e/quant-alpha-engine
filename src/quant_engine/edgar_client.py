@@ -24,9 +24,8 @@ from typing import Any
 
 import duckdb
 import pandas as pd
-import yfinance as yf
 
-from quant_engine.market_calendar import last_completed_session
+from quant_engine.data import download_yahoo, yahoo_rows
 from quant_engine.storage import DEFAULT_DB_PATH, _connect
 
 # Today's hand-picked large caps. Only used to measure how much choosing winners in hindsight inflates a backtest: the
@@ -380,38 +379,10 @@ def fetch_and_save_equity_prices(
 ) -> int:
     """Download split/dividend-adjusted daily prices for `tickers` and save to DuckDB."""
     print(f"[PRICES] Downloading {len(tickers)} equities ({start} -> {end or 'today'}) via yfinance...")
-    raw = yf.download(
-        list(tickers),
-        start=start,
-        end=end or (last_completed_session() + pd.Timedelta(days=1)).date().isoformat(),  # no unfinished day
-        auto_adjust=True,
-        progress=False,
-        threads=True,
-    )
-    if raw.empty:
-        raise RuntimeError("yfinance returned empty equity DataFrame.")
-
-    close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw
-    vol = raw["Volume"] if isinstance(raw.columns, pd.MultiIndex) and "Volume" in raw.columns else None
-
-    rows: list[pd.DataFrame] = []
-    for ticker in tickers:
-        if ticker not in close.columns:
-            continue
-        s_close = close[ticker].dropna()
-        s_vol = vol[ticker].reindex(s_close.index).fillna(0.0) if vol is not None and ticker in vol.columns else 0.0
-        rows.append(
-            pd.DataFrame(
-                {
-                    "trade_date": s_close.index,
-                    "ticker": ticker,
-                    "adj_close": s_close.to_numpy(dtype=float),
-                    "volume": s_vol.to_numpy(dtype=float) if hasattr(s_vol, "to_numpy") else float(s_vol),
-                }
-            )
-        )
-
-    long_df = pd.concat(rows, ignore_index=True)
+    close, volume = download_yahoo(tickers, start, end)
+    if close.empty:
+        raise RuntimeError("Yahoo returned no stock prices; try again later.")
+    long_df = yahoo_rows(close[[t for t in tickers if t in close.columns]], volume)
     con = _connect(db_path)
     try:
         con.register("_tmp_eq_px", long_df)

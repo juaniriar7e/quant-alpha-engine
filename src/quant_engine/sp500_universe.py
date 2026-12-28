@@ -11,8 +11,8 @@ from pathlib import Path
 
 import httpx
 import pandas as pd
-import yfinance as yf
 
+from quant_engine.data import download_yahoo
 from quant_engine.market_calendar import last_completed_session
 from quant_engine.storage import DEFAULT_DB_PATH, _connect, read_wide, release_memory
 
@@ -55,19 +55,7 @@ def download_and_save_sp500_universe(
     for i in range(0, len(tickers), chunk_size):
         chunk = tickers[i : i + chunk_size]
         print(f"[SP500] Downloading chunk {i // chunk_size + 1}/{(len(tickers) + chunk_size - 1) // chunk_size} ({len(chunk)} tickers)...")
-        raw = yf.download(
-            chunk,
-            start=start,
-            end=end_str,
-            auto_adjust=True,
-            threads=True,
-            progress=False,
-        )
-        if raw.empty:
-            continue
-        close = raw["Close"] if isinstance(raw.columns, pd.MultiIndex) else raw
-        if isinstance(close, pd.Series):
-            close = close.to_frame(name=chunk[0])
+        close, _ = download_yahoo(chunk, start, end_str)
         for t in close.columns:
             s = close[t].dropna()
             if len(s) < 60:
