@@ -240,9 +240,9 @@ def test_share_classes_use_the_broker_symbol(monkeypatch: pytest.MonkeyPatch) ->
         return {"equity": "1000"} if path.endswith("account") else [{"symbol": "BRK.B", "market_value": "100"}]
 
     monkeypatch.setattr(alpaca_paper, "_alpaca_request", fake)
-    equity, _, held = alpaca_paper.fetch_alpaca_account_and_positions()
-    assert held == {"BRK-B": 100.0}
-    orders = alpaca_paper.build_safe_rebalance_orders({"BRK-B": 0.5}, equity, held)
+    account = alpaca_paper.fetch_alpaca_account_and_positions()
+    assert account.market_values == {"BRK-B": 100.0}
+    orders = alpaca_paper.build_safe_rebalance_orders({"BRK-B": 0.5}, account.equity, account.market_values)
     assert [(o["side"], o["notional"]) for o in orders] == [("buy", 400.0)]  # one position, not two
     alpaca_paper.submit_paper_rebalance(orders, dry_run=False)
     assert sent[0]["symbol"] == "BRK.B"

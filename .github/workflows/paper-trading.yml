@@ -1,0 +1,97 @@
+# Trades the V4 portfolio on the Alpaca PAPER account by itself, and records how it does.
+# It needs two repository secrets: APCA_API_KEY_ID and APCA_API_SECRET_KEY (paper keys). Without them it does nothing.
+# To stop it: Actions > Paper trading > ... > Disable workflow.
+name: Paper trading
+
+on:
+  schedule:
+    - cron: "23 15 * * 1-5" # 10:23 or 11:23 in New York
+    - cron: "23 18 * * 1-5" # second chance: does nothing if the first run worked
+  workflow_dispatch:
+    inputs:
+      execute:
+        description: Send the orders (unchecked = only a preview)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write # the daily record
+  issues: write # a notice when a run fails
+
+concurrency:
+  group: paper-trading
+
+jobs:
+  trade:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXECUTE: ${{ github.event_name == 'schedule' || inputs.execute }}
+      ISSUE_TITLE: Automatic paper trading failed
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Look for the Alpaca keys
+        id: keys
+        env:
+          KEY: ${{ secrets.APCA_API_KEY_ID }}
+          SECRET: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$SECRET" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Add the repository secrets APCA_API_KEY_ID and APCA_API_SECRET_KEY to start paper trading."
+          fi
+
+      - uses: actions/checkout@v5
+        if: steps.keys.outputs.ready
+      - uses: actions/setup-python@v6
+        if: steps.keys.outputs.ready
+        with:
+          python-version-file: .python-version
+          cache: pip
+      - name: Install
+        if: steps.keys.outputs.ready
+        run: pip install --quiet -r requirements.txt
+
+      - name: Trade
+        id: trade
+        if: steps.keys.outputs.ready
+        shell: bash # stops on errors inside the pipe
+        env:
+          APCA_API_KEY_ID: ${{ secrets.APCA_API_KEY_ID }}
+          APCA_API_SECRET_KEY: ${{ secrets.APCA_API_SECRET_KEY }}
+        run: |
+          if [ "$EXECUTE" = "true" ]; then flag=--execute; fi
+          python -m quant_engine.auto_paper $flag | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Save the record
+        if: ${{ !cancelled() && steps.trade.conclusion != 'skipped' && env.EXECUTE == 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A output/paper_account.csv output/v4_portfolio.json || true
+          if git diff --cached --quiet; then exit 0; fi
+          git commit --quiet -m "Paper account: $(date -u +%F)"
+          git checkout --quiet -- . # reports rewritten by the run are not part of the record
+          for attempt in 1 2 3; do
+            if git pull --quiet --rebase origin main && git push --quiet origin HEAD:main; then exit 0; fi
+            sleep 5
+          done
+          exit 1
+
+      - name: Report a failure
+        if: failure()
+        run: |
+          number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --json number,title --jq "map(select(.title == \"$ISSUE_TITLE\"))[0].number // empty")
+          text="See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. The next run tries again by itself."
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body "$text"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$ISSUE_TITLE" --body "$text"
+          fi
+      - name: Close the notice once it works again
+        if: ${{ success() && steps.keys.outputs.ready && env.EXECUTE == 'true' }}
+        run: |
+          gh issue list -R "$GITHUB_REPOSITORY" --state open --json number,title --jq ".[] | select(.title == \"$ISSUE_TITLE\") | .number" |
+            while read -r number; do gh issue close "$number" -R "$GITHUB_REPOSITORY" --comment "The last run worked."; done
