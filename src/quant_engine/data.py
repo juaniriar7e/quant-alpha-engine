@@ -9,6 +9,7 @@ import httpx
 import pandas as pd
 import yfinance as yf
 
+from quant_engine.market_calendar import last_completed_session
 from quant_engine.schemas import FRED_SERIES, FULL_UNIVERSE
 from quant_engine.storage import DEFAULT_DB_PATH, save_macro_to_duckdb, save_prices_to_duckdb
 
@@ -23,6 +24,7 @@ def fetch_etf_prices(
     raw = yf.download(
         tickers=list(tickers),
         start=start_date,
+        end=(last_completed_session() + pd.Timedelta(days=1)).date().isoformat(),  # no unfinished day
         auto_adjust=True,
         progress=False,
         threads=True,
@@ -61,7 +63,11 @@ def fetch_etf_prices(
         ).dropna(subset=["adj_close"])
         records.append(sub)
 
-    return pd.concat(records, ignore_index=True)
+    prices = pd.concat(records, ignore_index=True)
+    missing = sorted(set(tickers) - set(prices["ticker"]))
+    if missing:
+        raise RuntimeError(f"Yahoo returned no prices for {', '.join(missing)}, so the stored prices were kept; try again later.")
+    return prices
 
 
 def fetch_fred_series(

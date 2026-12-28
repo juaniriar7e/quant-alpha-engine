@@ -42,14 +42,10 @@ import streamlit as st
 
 from quant_engine.alpaca_paper import (
     PAPER_BASE_URL,
-    attach_reference_prices,
-    build_safe_rebalance_orders,
-    compute_v4_target_weights,
-    fetch_alpaca_account_and_positions,
-    submit_paper_rebalance,
+    rebalance_paper_account,
     sync_tca_from_alpaca,
 )
-from quant_engine.bootstrap import ensure_market_data, ensure_v4_inputs, ensure_v6_inputs, ensure_v7_inputs
+from quant_engine.bootstrap import ensure_order_inputs, ensure_sp500_inputs, ensure_v4_inputs
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
 from quant_engine.index_update import ensure_index_members
 from quant_engine.sp500_history import load_members, snapshot_is_old
@@ -60,26 +56,26 @@ OUTPUT_DIR = Path("output")
 LOCAL_ALPACA_ENV = Path.home() / ".config" / "alpaca" / "paper.env"
 
 
-V6_BIAS_NOTE = (
-    "The V6 backtest only includes companies that are in the index today, which inflates it. With the real historical "
-    "members, the same rules returned 7.5% a year (Sharpe 0.47) instead of 12.2%. See the V7 tab."
-)
-
-
-def _render_index_status(report: Path) -> None:
-    """Check once a day whether the SEC published a newer list of index members."""
+def _render_index_status(report: Path, portfolio: Path) -> None:
+    """Check once a day whether the index changed, and whether the results shown are still current."""
     with st.spinner("Checking for a newer list of index members..."):
         error = ensure_index_members()
-    latest = load_members()["snapshot_date"].max().date()
+    latest = load_members(current=False)["snapshot_date"].max().date()
+    members = load_members()
+    today = members["snapshot_date"].max()
     if snapshot_is_old():
         st.warning(
             f"The list of index members is from {latest} and could not be updated"
             f"{f' ({error})' if error else ''}, so recent index changes are missing."
         )
     else:
-        st.caption(f"Index members as of {latest}. The app checks the SEC for a newer list once a day.")
-    if report.exists() and f"Snapshot:** `{latest}`" not in report.read_text():
+        st.caption(f"Index members as of {today.date()} (quarterly history up to {latest}). The app checks for changes once a day.")
+    if report.exists() and f"history up to `{latest}`" not in report.read_text():
         st.info("These results use an older list of index members. Press Refresh V7 to update them.")
+    elif portfolio.exists():
+        left = sorted(set(pd.read_csv(portfolio)["Ticker"]) - set(members.loc[members["snapshot_date"] == today, "ticker"]))
+        if left:
+            st.info(f"No longer in the index: {', '.join(left)}. Press Refresh V7 to update the portfolio.")
 
 
 def _render_v7() -> None:
@@ -90,14 +86,14 @@ def _render_v7() -> None:
             try:
                 from quant_engine.sp500_v7_pit import main as run_v7
 
-                ensure_v7_inputs()
+                ensure_sp500_inputs()
                 run_v7()
                 st.success("V7 updated.")
             except Exception as exc:
                 st.error(f"V7 refresh failed: {exc}")
 
     report, portfolio, growth = (OUTPUT_DIR / f for f in ("v7_tearsheet.md", "v7_portfolio.csv", "v7_growth.csv"))
-    _render_index_status(report)
+    _render_index_status(report, portfolio)
     if not (report.exists() and portfolio.exists() and growth.exists()):
         st.info("No V7 results yet. Press Refresh V7.")
         return
@@ -114,6 +110,19 @@ def _render_v7() -> None:
     st.altair_chart(chart, use_container_width=True)
     st.subheader(f"Portfolio {holdings.partition(chr(10))[0].strip()}")
     st.dataframe(pd.read_csv(portfolio), use_container_width=True, hide_index=True)
+
+
+def _render_v4_portfolio(path: Path) -> None:
+    st.subheader("V4 Portfolio (what the Alpaca buttons aim for)")
+    if not path.exists():
+        st.info("No V4 portfolio yet. Press Run V4 Backtest.")
+        return
+    data = json.loads(path.read_text())
+    st.caption(
+        f"Held by the backtest after the close of {data['as_of']}. Last monthly signal: {data['last_signal']}. "
+        "Between signals the weights only drift with prices, unless the risk circuit breaker acts."
+    )
+    st.dataframe(pd.DataFrame(data["weights"]), use_container_width=True, hide_index=True)
 
 
 def _secret(name: str) -> str | None:
@@ -201,22 +210,8 @@ def _query_duckdb_safe(sql: str, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFram
 def _run_alpaca_rebalance(mode: str, execute: bool) -> dict[str, Any]:
     if not _ensure_alpaca_env():
         raise RuntimeError("Alpaca Paper credentials not configured (set env vars, st.secrets, or ~/.config/alpaca/paper.env).")
-    if mode == "etf":
-        ensure_market_data()
-    else:
-        ensure_v4_inputs()
-    equity_usd, _cur_w, cur_mv = fetch_alpaca_account_and_positions(base_url=PAPER_BASE_URL)
-    as_of_str, target_w = compute_v4_target_weights(mode=mode)
-    orders = attach_reference_prices(build_safe_rebalance_orders(target_w, equity_usd, cur_mv), as_of_str)
-    results = submit_paper_rebalance(orders, base_url=PAPER_BASE_URL, dry_run=not execute)
-    return {
-        "as_of": as_of_str,
-        "mode": mode,
-        "execute": execute,
-        "equity_usd": equity_usd,
-        "held_positions": len(cur_mv),
-        "orders": results,
-    }
+    ensure_order_inputs(mode)
+    return rebalance_paper_account(mode=mode, execute=execute)
 
 
 def render_dashboard() -> None:
@@ -268,7 +263,11 @@ def render_dashboard() -> None:
             with st.spinner("Submitting paper orders to paper-api.alpaca.markets..."):
                 try:
                     st.session_state["last_rebalance"] = _run_alpaca_rebalance(mode=mode, execute=True)
-                    st.success("Paper rebalance submitted.")
+                    failed = [o for o in st.session_state["last_rebalance"]["orders"] if o["status"] != "SUBMITTED"]
+                    if failed:
+                        st.warning(f"{len(failed)} orders were not placed. The reasons are in the table.")
+                    else:
+                        st.success("Paper rebalance submitted.")
                 except Exception as exc:
                     st.error(f"Execution failed: {exc}")
 
@@ -329,11 +328,14 @@ def render_dashboard() -> None:
                 st.image(str(dd_img), caption="ETF Engine Equity & Drawdown", use_container_width=True)
 
     with tab2:
+        _render_v4_portfolio(OUTPUT_DIR / "v4_portfolio.json")
+        st.divider()
+        st.subheader("ETF Engine Order Sheet")
         sheet_json = OUTPUT_DIR / "monthly_order_sheet.json"
         if sheet_json.exists():
             data = json.loads(sheet_json.read_text())
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("As Of", str(data.get("as_of_date", "N/A")))
+            c1.metric("Monthly Signal", str(data.get("signal_date", data.get("as_of_date", "N/A"))))
             c2.metric("Regime", str(data.get("regime_label", "N/A")))
             vix_val = data.get("vix_level")
             c3.metric("VIX (FRED)", f"{vix_val:.2f}" if vix_val is not None else "N/A")
@@ -353,7 +355,6 @@ def render_dashboard() -> None:
         pb_os = OUTPUT_DIR / "phase_b_order_sheet.md"
         if pb_os.exists():
             with st.expander("Phase B research sheet (ETF + Quality/Momentum stocks), not what Execute sends"):
-                st.caption("For the V4 orders that Execute would send, use Preview Paper Rebalance in the sidebar.")
                 st.markdown(pb_os.read_text())
 
     with tab3:
@@ -425,8 +426,8 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
 
 1. **Refresh Market & Macro Data (Sidebar):** Pulls latest split/dividend-adjusted ETF prices and official FRED macro series (`VIX`, `10Y-2Y` spread, `DFF`), plus SEC fundamentals and prices for the V4 stocks, into DuckDB.
 2. **Run V4 Backtest (Sidebar):** Recomputes the full zero-lookahead V4 tearsheet, 4-factor stock model, and updated monthly order sheet.
-3. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed).
-4. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code).
+3. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed). The target is the portfolio the V4 backtest holds now, so it only changes with the month-end signal or the circuit breaker. If the prices are not from the last session, they are downloaded first.
+4. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code). It refuses while earlier orders are still open, so nothing is bought twice.
 5. **Sync Alpaca TCA Fills:** After market orders fill, click `Sync Alpaca TCA Fills` to record actual fill prices and realized slippage in the **Paper Ledger & TCA** tab.
 
 ---
@@ -442,7 +443,6 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
 
     with tab6:
         st.subheader("S&P 500 V6 Stock Picker — Level 1 Complete")
-        st.warning(V6_BIAS_NOTE)
         if st.button("Refresh V6 Signals & Live Overlay", use_container_width=False):
             with st.spinner(
                 "Refreshing V6 scoring, FRED HY spread, Form 4 & EPS Surprise overlay. "
@@ -451,7 +451,7 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
                 try:
                     from quant_engine.sp500_v6_level1 import main as run_v6_level1
 
-                    ensure_v6_inputs()
+                    ensure_sp500_inputs()
                     run_v6_level1()
                     st.success("V6 signals, live conviction overlay, and CSV/tearsheet updated.")
                 except Exception as exc:

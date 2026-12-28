@@ -240,14 +240,14 @@ def main() -> None:
     )
     beaten = float((random_runs["sharpe"] < m["sharpe"]).mean())
 
-    snapshot = members["snapshot_date"].max()
+    snapshot, history_end = members["snapshot_date"].max(), load_members(current=False)["snapshot_date"].max()
     lines = [
         "# V7 — Point-in-Time S&P 500 Momentum + Quality",
         "",
         f"- **Evaluation Window:** `{index[0].date()}` to `{index[-1].date()}`",
         f"- **Pre-registered bar:** `{result}`",
         "- **Universe:** index members on each date, including companies that later left it (no survivorship bias)",
-        f"- **Latest Membership Snapshot:** `{snapshot.date()}` | lowest monthly data coverage `{coverage:.1%}`",
+        f"- **Latest Membership List:** `{snapshot.date()}` | quarterly history up to `{history_end.date()}` | lowest monthly data coverage `{coverage:.1%}`",
         f"- **Rules:** `{N_STOCKS}` stocks, equal weight, max `{MAX_PER_SECTOR}` per sector, monthly, sold below rank `{KEEP_RANK}`",
         f"- **Tx Cost:** `10 bps`/side | one-way turnover `{v7.annual_turnover:.1f}x` per year",
         FUNDAMENTALS_BASIS_LINE,

@@ -13,10 +13,10 @@ import duckdb
 import pandas as pd
 
 from quant_engine.edgar_client import load_fundamentals
-from quant_engine.index_update import COMPANIES_TABLE, MEMBERS_TABLE, PRICES_TABLE, RENAMES_TABLE, read_live
+from quant_engine.index_update import COMPANIES_TABLE, CURRENT_TABLE, MEMBERS_TABLE, PRICES_TABLE, RENAMES_TABLE, read_live
 from quant_engine.sp500_edgar import load_sp500_fundamentals
 from quant_engine.sp500_universe import load_sp500_prices_wide
-from quant_engine.storage import DEFAULT_DB_PATH
+from quant_engine.storage import DEFAULT_DB_PATH, _connect, missing_tables, read_wide
 
 REFERENCE_DIR = Path(__file__).parent / "reference"
 # Holdings are filed every quarter, 60 days after it ends, so an updated list is at most about 155 days old.
@@ -54,24 +54,35 @@ def _renames(db_path: Path | None) -> dict[str, str]:
 
 def load_reference_prices(db_path: Path | None = DEFAULT_DB_PATH) -> pd.DataFrame:
     """Total-return prices in the reference files, dates x tickers."""
-    history = _read_parquet("sp500_prices.parquet")
-    history["date"] = pd.to_datetime(history["date"])
-    return history.pivot(index="date", columns="ticker", values="adj_close").rename(columns=_renames(db_path)).astype(float)
+    path = str(REFERENCE_DIR / "sp500_prices.parquet").replace("'", "''")
+    con = duckdb.connect()
+    try:
+        return read_wide(con, f"read_parquet('{path}')", "date").rename(columns=_renames(db_path))
+    finally:
+        con.close()
 
 
-def load_members(db_path: Path | None = DEFAULT_DB_PATH) -> pd.DataFrame:
-    """Columns: snapshot_date, ticker, weight (share of the index fund). With no database, only the reference files."""
+def load_members(db_path: Path | None = DEFAULT_DB_PATH, current: bool = True) -> pd.DataFrame:
+    """Columns: snapshot_date, ticker, weight (share of the index fund). With no database, only the reference files.
+
+    The last date is today's list, if it has been downloaded; `current=False` leaves only the quarterly lists.
+    """
     df = load_reference_members()
     live = read_live(MEMBERS_TABLE, db_path)
     if live is not None:
         live["snapshot_date"] = pd.to_datetime(live["snapshot_date"])
         live = live[live["snapshot_date"] > df["snapshot_date"].max()]  # the reference files may have caught up since
         df = pd.concat([df, live[df.columns]], ignore_index=True)
+    today = read_live(CURRENT_TABLE, db_path) if current else None
+    if today is not None:
+        today["snapshot_date"] = pd.to_datetime(today["snapshot_date"])
+        df = pd.concat([df, today.loc[today["snapshot_date"] > df["snapshot_date"].max(), df.columns]], ignore_index=True)
     return df.assign(ticker=df["ticker"].replace(_renames(db_path)))
 
 
 def snapshot_is_old(today: pd.Timestamp | None = None, db_path: Path | None = DEFAULT_DB_PATH) -> bool:
-    age = (today or pd.Timestamp.today()) - load_members(db_path)["snapshot_date"].max()
+    """Whether the quarterly lists have stopped arriving."""
+    age = (today or pd.Timestamp.today()) - load_members(db_path, current=False)["snapshot_date"].max()
     return age.days > MAX_SNAPSHOT_AGE_DAYS
 
 
@@ -99,10 +110,12 @@ def load_history_prices(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
     """Total-return prices, dates x tickers: the app's own table, plus members it does not cover."""
     current = load_sp500_prices_wide(db_path)
     history = load_reference_prices(db_path)
-    departed = read_live(PRICES_TABLE, db_path)
-    if departed is not None:
-        departed["trade_date"] = pd.to_datetime(departed["trade_date"])
-        history = departed.pivot(index="trade_date", columns="ticker", values="adj_close").combine_first(history)
+    if not missing_tables((PRICES_TABLE,), db_path):
+        con = _connect(db_path)
+        try:
+            history = read_wide(con, PRICES_TABLE).combine_first(history)
+        finally:
+            con.close()
     history = history.drop(columns=history.columns.intersection(current.columns))
     # The SEC files have no price on days without fails: carry the last one, but never past the delisting.
     history = history.reindex(current.index).astype(float)
@@ -125,7 +138,7 @@ def add_missing_filings(current: pd.DataFrame, renames: dict[str, str]) -> pd.Da
 
 
 def load_history_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
-    return add_missing_filings(load_sp500_fundamentals(db_path, include_departed=True), _renames(db_path))
+    return add_missing_filings(load_sp500_fundamentals(db_path), _renames(db_path))
 
 
 # --- V4 stock sleeve -------------------------------------------------------------------------------------------------

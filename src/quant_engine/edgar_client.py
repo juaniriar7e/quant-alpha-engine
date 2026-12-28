@@ -11,7 +11,9 @@ same `period_end` while a 10-K reports 12 months, so raw values are not comparab
 from __future__ import annotations
 
 import json
+import re
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from collections.abc import Sequence
@@ -24,6 +26,7 @@ import duckdb
 import pandas as pd
 import yfinance as yf
 
+from quant_engine.market_calendar import last_completed_session
 from quant_engine.storage import DEFAULT_DB_PATH, _connect
 
 # Today's hand-picked large caps. Only used to measure how much choosing winners in hindsight inflates a backtest: the
@@ -65,12 +68,18 @@ EQUITY_TAGS: tuple[str, ...] = (
     "StockholdersEquity",
     "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
 )
+OCF_TAGS: tuple[str, ...] = (
+    "NetCashProvidedByUsedInOperatingActivities",
+    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+)
+DIVIDEND_TAGS: tuple[str, ...] = ("CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid")
 REVENUE_TAGS: tuple[str, ...] = (
     "Revenues",
     "RevenueFromContractWithCustomerExcludingAssessedTax",
     "RevenueFromContractWithCustomerIncludingAssessedTax",
     "SalesRevenueNet",
 )
+FACT_TAGS = (*NET_INCOME_TAGS, *REVENUE_TAGS, *EQUITY_TAGS, *OCF_TAGS, *DIVIDEND_TAGS, "OperatingIncomeLoss", "Assets")
 VALID_FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
 
 # TTM ratios live in their own table so ratios cached before the TTM fix are never read again.
@@ -85,6 +94,36 @@ def _http_get_json(url: str) -> dict[str, Any]:
     req = urllib.request.Request(url, headers=SEC_HEADERS)
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def read_facts(text: str) -> dict[str, Any]:
+    """The `FACT_TAGS` of a companyfacts file. The rest, hundreds of concepts per company, is never decoded."""
+    found: dict[str, Any] = {}
+    start = text.find('"us-gaap":')
+    if start >= 0:
+        decoder = json.JSONDecoder()
+        for tag in FACT_TAGS:
+            key = re.compile(rf'"{tag}":\s*').search(text, start)  # never inside a text value: quotes are escaped there
+            if key:
+                found[tag] = decoder.raw_decode(text, key.end())[0]
+    return {"facts": {"us-gaap": found}}
+
+
+def fetch_facts(cik: int, attempts: int = 3) -> dict[str, Any]:
+    """Download companyfacts, retrying transient failures (404 means the company has none)."""
+    req = urllib.request.Request(SEC_FACTS_URL_TMPL.format(cik=cik), headers=SEC_HEADERS)
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return read_facts(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404 or attempt == attempts:
+                raise
+        except OSError:
+            if attempt == attempts:
+                raise
+        time.sleep(2.0 * attempt)
+    raise AssertionError("unreachable")
 
 
 def fetch_ticker_to_cik() -> dict[str, int]:
@@ -293,7 +332,7 @@ def fetch_and_save_sec_fundamentals(tickers: Sequence[str], db_path: Path = DEFA
             print(f"[EDGAR] Warning: CIK not found for {ticker}, skipping.")
             return None
         try:
-            return parse_company_fundamentals(ticker, _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik)))
+            return parse_company_fundamentals(ticker, fetch_facts(cik))
         except Exception as exc:
             print(f"[EDGAR] Error fetching {ticker} (CIK {cik:010d}): {exc}")
             return None
@@ -344,7 +383,7 @@ def fetch_and_save_equity_prices(
     raw = yf.download(
         list(tickers),
         start=start,
-        end=end,
+        end=end or (last_completed_session() + pd.Timedelta(days=1)).date().isoformat(),  # no unfinished day
         auto_adjust=True,
         progress=False,
         threads=True,

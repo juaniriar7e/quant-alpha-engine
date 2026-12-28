@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import ctypes
 from datetime import datetime, timezone
 from pathlib import Path
 
 import duckdb
+import numpy as np
 import pandas as pd
 
 from quant_engine.schemas import MonthlyOrderSheet
 
 DEFAULT_DB_PATH = Path("data/quant_market.duckdb")
+_M_MMAP_THRESHOLD = -3  # from malloc.h
 
 
 def _connect(db_path: Path = DEFAULT_DB_PATH) -> duckdb.DuckDBPyConnection:
@@ -57,19 +60,25 @@ def save_prices_to_duckdb(prices_long: pd.DataFrame, db_path: Path = DEFAULT_DB_
 
 
 def save_macro_to_duckdb(macro_long: pd.DataFrame, db_path: Path = DEFAULT_DB_PATH) -> int:
-    """Persist daily FRED macro series (obs_date, series_id, value)."""
+    """Add daily FRED macro series (obs_date, series_id, value) to the stored ones.
+
+    Nothing already stored is lost: a series may fail to download, and FRED only serves the last three years of the
+    high-yield spread.
+    """
     con = _connect(db_path)
     try:
         con.register("_tmp_macro", macro_long)
         con.execute(
             """
+            CREATE TABLE IF NOT EXISTS macro_fred_daily (obs_date DATE, series_id VARCHAR, value DOUBLE);
             CREATE OR REPLACE TABLE macro_fred_daily AS
-            SELECT
-                CAST(obs_date AS DATE) AS obs_date,
-                CAST(series_id AS VARCHAR) AS series_id,
-                CAST(value AS DOUBLE) AS value
-            FROM _tmp_macro
-            WHERE value IS NOT NULL
+            WITH fresh AS (
+                SELECT obs_date::DATE AS obs_date, series_id::VARCHAR AS series_id, value::DOUBLE AS value
+                FROM _tmp_macro WHERE value IS NOT NULL
+            )
+            SELECT * FROM fresh
+            UNION ALL
+            SELECT * FROM macro_fred_daily ANTI JOIN fresh USING (obs_date, series_id)
             ORDER BY obs_date, series_id
             """
         )
@@ -77,6 +86,38 @@ def save_macro_to_duckdb(macro_long: pd.DataFrame, db_path: Path = DEFAULT_DB_PA
         return int(con.execute("SELECT COUNT(*) FROM macro_fred_daily").fetchone()[0])
     finally:
         con.close()
+
+
+def read_wide(con: duckdb.DuckDBPyConnection, source: str, date_col: str = "trade_date") -> pd.DataFrame:
+    """`adj_close` of a table (or any FROM expression) as dates x tickers.
+
+    Tickers are read as numbers: over a million rows of text would need several times the memory of the result.
+    """
+    tickers = [row[0] for row in con.execute(f"SELECT DISTINCT ticker FROM {source} ORDER BY ticker").fetchall()]
+    data = con.execute(
+        f"""
+        WITH ids AS (SELECT ticker, row_number() OVER (ORDER BY ticker) - 1 AS col FROM (SELECT DISTINCT ticker FROM {source}))
+        SELECT {date_col}::DATE AS date, col::INTEGER AS col, adj_close::DOUBLE AS value FROM {source} JOIN ids USING (ticker)
+        """
+    ).fetchnumpy()
+    rows, dates = pd.factorize(data["date"], sort=True)
+    values = np.full((len(dates), len(tickers)), np.nan)
+    values[rows, data["col"]] = data["value"]
+    return pd.DataFrame(values, index=pd.DatetimeIndex(dates, name=date_col), columns=pd.Index(tickers, name="ticker"))
+
+
+def release_memory() -> None:
+    """Give freed memory back to the system, and keep doing so for blocks over 1 MB.
+
+    By default glibc raises that limit after the first large download, and a small server ends up holding the memory
+    of every one of them.
+    """
+    try:
+        libc = ctypes.CDLL("libc.so.6")
+        libc.mallopt(_M_MMAP_THRESHOLD, 1 << 20)
+        libc.malloc_trim(0)
+    except (OSError, AttributeError):  # not Linux with glibc
+        pass
 
 
 def load_prices_wide(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:

@@ -24,8 +24,13 @@ from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE, _http_get_json, f
 from quant_engine.optimizer import ledoit_wolf_cov
 from quant_engine.phase_b import get_latest_fundamentals_as_of
 from quant_engine.schemas import SAFE_ASSET
-from quant_engine.sp500_edgar import load_sp500_fundamentals
-from quant_engine.sp500_universe import load_sp500_constituents, load_sp500_prices_wide
+from quant_engine.sp500_history import (
+    load_companies,
+    load_history_fundamentals,
+    load_history_prices,
+    load_members,
+    members_as_of,
+)
 from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide, save_macro_to_duckdb
 
 OUTPUT_DIR = Path("output")
@@ -51,11 +56,7 @@ def macro_brake_status(vix: float | None, hy_spread: float | None, breadth: floa
     return "NORMAL"
 
 
-SURVIVORSHIP_NOTE = (
-    "> **Survivorship Bias Caveat:** this backtest uses today's S&P 500 members (plus selected ADRs) for the whole "
-    "period, so V5/V6 returns are biased upward versus `SPY_BuyHold`. With the real historical members (measured in "
-    "December 2026) the same rules returned 7.51% (Sharpe 0.47) for V6 and 8.24% (0.52) for V5. V7 has no such bias."
-)
+UNIVERSE_LINE = "- **Universe:** index members on each date, including companies that later left it (no survivorship bias)"
 
 
 def _z_clip(s: pd.Series, clip: float = 3.0) -> pd.Series:
@@ -174,13 +175,15 @@ def _run_backtest_variant(
     variant: str,
     px_wide: pd.DataFrame,
     fund_df: pd.DataFrame,
-    sector_map: dict[str, str],
+    members: pd.DataFrame,
+    companies: pd.DataFrame,
     etf_px: pd.DataFrame,
     macro_wide: pd.DataFrame,
     eval_months: list[pd.Timestamp],
     daily_dates: pd.DatetimeIndex,
 ) -> tuple[pd.Series, pd.DataFrame | None, pd.DataFrame | None, int]:
-    """Run strictly point-in-time backtest for `v6` or `v5`."""
+    """Run strictly point-in-time backtest for `v6` or `v5`, on the index members of each date."""
+    sector_map = dict(zip(companies["ticker"], companies["sector"]))
     ret_63 = px_wide.pct_change(63)
     ret_126 = px_wide.pct_change(126)
     ret_252_ex21 = px_wide.shift(21) / px_wide.shift(252) - 1.0
@@ -222,12 +225,13 @@ def _run_backtest_variant(
             latest_f = _compute_pit_fundamentals_with_deltas(fund_df, dt)
             if latest_f.empty:
                 continue
-            valid = ret_252_ex21.loc[dt].dropna().index.intersection(latest_f.index)
+            in_index = pd.Index(members_as_of(members, companies, dt))
+            valid = ret_252_ex21.loc[dt].dropna().index.intersection(latest_f.index).intersection(in_index)
             if len(valid) < 30:
                 continue
 
-            # Market breadth (% of active S&P 500 stocks above 200d SMA)
-            active_px = px_wide.loc[dt].dropna()
+            # Market breadth (% of index members above 200d SMA)
+            active_px = px_wide.loc[dt].reindex(in_index).dropna()
             active_sma = sma_200.loc[dt].reindex(active_px.index).dropna()
             breadth_200d = float((active_px.reindex(active_sma.index) > active_sma).mean()) if len(active_sma) > 0 else 1.0
 
@@ -373,10 +377,9 @@ def _run_backtest_variant(
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     macro_wide = _refresh_fred_macro()
-    const_df = load_sp500_constituents()
-    sector_map = dict(zip(const_df["ticker"], const_df["sector"]))
-    px_wide = load_sp500_prices_wide()
-    fund_df = load_sp500_fundamentals()
+    px_wide = load_history_prices()
+    fund_df = load_history_fundamentals()
+    members, companies = load_members(), load_companies()
     etf_px = load_prices_wide()
 
     month_ends = sorted(_month_end_trading_dates(px_wide.index))
@@ -384,10 +387,10 @@ def main() -> None:
     daily_dates = px_wide.index[px_wide.index >= eval_months[0]]
 
     v6_s, v6_table, v6_top25, v6_brakes = _run_backtest_variant(
-        "v6", px_wide, fund_df, sector_map, etf_px, macro_wide, eval_months, daily_dates
+        "v6", px_wide, fund_df, members, companies, etf_px, macro_wide, eval_months, daily_dates
     )
     v5_s, _, _, v5_brakes = _run_backtest_variant(
-        "v5", px_wide, fund_df, sector_map, etf_px, macro_wide, eval_months, daily_dates
+        "v5", px_wide, fund_df, members, companies, etf_px, macro_wide, eval_months, daily_dates
     )
     spy_s = etf_px["SPY"].pct_change().reindex(daily_dates).fillna(0.0)
     rf_s = etf_px[SAFE_ASSET].pct_change().reindex(daily_dates).fillna(0.0)
@@ -416,9 +419,8 @@ def main() -> None:
         f"- **Macro Brake Months:** V6=`{v6_brakes}` (VIX/HY/Breadth) | V5=`{v5_brakes}` (VIX only)",
         hy_note,
         "- **Tx Cost:** `10 bps`/side | `vol_63d <= 65%` | `max_per_sector=3` | `15%` Ledoit-Wolf Vol Target",
+        UNIVERSE_LINE,
         FUNDAMENTALS_BASIS_LINE,
-        "",
-        SURVIVORSHIP_NOTE,
         "",
         "| Strategy | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
         "| :--- | :---: | :---: | :---: | :---: | :---: |",

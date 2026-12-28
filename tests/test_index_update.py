@@ -118,13 +118,19 @@ def sec(monkeypatch: pytest.MonkeyPatch) -> dict[str, bytes]:
             {"filings": {"recent": {"form": ["NPORT-P"], "filingDate": ["2027-02-25"], "reportDate": ["2026-12-31"], "accessionNumber": ["1"]}}}
         ).encode(),
         "primary_doc": _nport([*holdings, ("Newco Inc", "NEWCO0000", "", 0.001)]),
+        "companyfacts": json.dumps(
+            {"facts": {"us-gaap": {"CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": [
+                {"start": "2026-10-01", "end": "2026-12-31", "val": 1.98, "filed": "2027-02-01"}]}}}}}
+        ).encode(),
         "company_tickers": json.dumps({"0": {"ticker": "NEWCO", "cik_str": 77, "title": "NEWCO INC"}}).encode(),
         "fails-deliver-data": b'<a href="/files/cnsfails202612b.zip">x</a><a href="/files/cnsfails202701a.zip">x</a>',
         "cnsfails202612b": _fails([("20261224", mmm, "MMM", 200.0)]),
         "cnsfails202701a": _fails([*fails, (f"{LATER[1]:%Y%m%d}", mmm, "MMM", 220.0), (f"{LATER[4]:%Y%m%d}", mmm, "MMM", 230.0)]),
     }
     listed = pd.DataFrame({"ticker": [*(set(snapshot.index) - {"MMM", "AAPL"}), "FRUIT", "NEWCO"]}).assign(sector="Energy", name="")
-    monkeypatch.setattr(iu, "fetch_sp500_plus_global_constituents", lambda: listed)
+    monkeypatch.setattr(iu, "fetch_sp500_constituents", lambda: listed)
+    monkeypatch.setattr(iu, "last_completed_session", lambda: LATER[4])
+    monkeypatch.setattr(iu, "fetch_facts", lambda _cik: json.loads(pages["companyfacts"]))
     monkeypatch.setattr(iu, "_get", lambda url, attempts=3: next(v for k, v in pages.items() if k in url))
     return pages
 
@@ -138,6 +144,7 @@ def test_new_list_is_loaded_without_touching_the_past(sec: dict[str, bytes], tmp
     assert {"NEWCO", "FRUIT"} <= today and not {"MMM", "AAPL"} & today
     assert "MMM" in history.members_as_of(members, companies, NEW - pd.Timedelta(days=1))
     past = members[members["snapshot_date"] < NEW]
+    assert history.members_as_of(members, companies, LATER[4]) == sorted(today)  # today's list agrees with the last one
     pd.testing.assert_frame_equal(past.assign(ticker=past["ticker"].replace("FRUIT", "AAPL")), before, check_dtype=False)
     assert companies.set_index("ticker").loc["NEWCO", ["sector", "cik"]].tolist() == ["Energy", 77]
     assert history.load_reference_prices(db)["FRUIT"].notna().any()
@@ -157,10 +164,11 @@ def test_companies_that_leave_keep_their_prices(
     assert ciks == {"MMM": 66740}
     monkeypatch.setattr(history, "load_sp500_prices_wide", lambda _db: app_table)
     prices = history.load_history_prices(db)["MMM"]
-    assert np.isclose(prices[LATER[0]] / prices[reference.index[-1]], 1.10)
+    daily = 1.98 / len(pd.bdate_range("2026-10-01", "2026-12-31").intersection(calendar))  # the dividend, day by day
+    assert np.isclose(prices[LATER[0]] / prices[reference.index[-1]], 1.10 + daily / 200)
     assert np.isclose(prices[reference.index[-1]], reference["MMM"].iloc[-1])
-    assert np.isclose(prices[LATER[1]], prices[LATER[0]])  # no fails that day: the last price is carried
-    assert np.isclose(prices[LATER[3]] / prices[LATER[0]], 230 / 220)
+    assert np.isclose(prices[LATER[1]] / prices[LATER[0]], 1 + daily / 220)  # no fails that day: the last close is carried
+    assert np.isclose(prices[LATER[3]] / prices[LATER[2]], 230 / 220 + daily / 220)
     assert np.isnan(prices[LATER[4]])  # but not past the last trade
 
 
@@ -175,7 +183,8 @@ def test_the_sec_is_asked_once_a_day_and_an_error_is_not_fatal(
     assert len(calls) == 1
     sec["primary_doc"] = _nport([("Apple Inc", "037833100", "", 1.0)])  # a truncated or changed file
     assert "look incomplete" in (iu.ensure_index_members(db, force=True) or "")
-    assert history.load_members(db)["snapshot_date"].max() == NEW  # the last good list stays
+    assert history.load_members(db, current=False)["snapshot_date"].max() == NEW  # the last good lists stay
+    assert history.load_members(db)["snapshot_date"].max() == LATER[4]
     wait = iu.read_live(iu.CHECK_TABLE, db)["next_check"].iloc[0] - pd.Timestamp.now(tz="UTC").tz_localize(None)
     assert pd.Timedelta(minutes=55) < wait <= pd.Timedelta(hours=1)
 
@@ -203,27 +212,22 @@ def test_v4_universe_never_looks_ahead() -> None:
         assert history.v4_universe_as_of(largest, day_before) == history.v4_universe_as_of(known, day_before)
 
 
-def test_live_v4_orders_only_buy_companies_of_the_current_universe(monkeypatch: pytest.MonkeyPatch) -> None:
-    days = pd.bdate_range("2025-01-01", "2026-12-24")
-    rng = np.random.default_rng(3)
-    universe = history.v4_universe_as_of(history.load_largest_companies(None), days[-1])
-    outsiders = ["CAT", "HON", "GE"]
-    drift = {t: 0.0005 for t in universe} | {t: 0.005 for t in outsiders}  # outsiders look far better
-    px = pd.DataFrame({t: 100 * np.cumprod(1 + rng.normal(m, 0.01, len(days))) for t, m in drift.items()}, index=days)
-    fund = pd.DataFrame(
-        {"ticker": list(drift), "filed_date": days[-30], "period_end": days[-60], "form": "10-Q", "operating_margin": 0.2, "roa": 0.1, "equity_ratio": 0.5}
-    )
-    etf = pd.DataFrame(1.0, index=days, columns=["SPY"])
-    monkeypatch.setattr(alpaca_paper, "load_prices_wide", lambda: etf)
-    monkeypatch.setattr(alpaca_paper, "load_macro_wide", lambda: None)
-    monkeypatch.setattr(alpaca_paper, "compute_target_weights_as_of", lambda *_a: type("S", (), {"weights": {"SPY": 1.0}}))
-    monkeypatch.setattr(alpaca_paper, "load_equity_prices_wide", lambda: px)
-    monkeypatch.setattr(alpaca_paper, "load_v4_fundamentals", lambda: fund)
-    monkeypatch.setattr(alpaca_paper, "load_largest_companies", lambda: history.load_largest_companies(None))
-    _, weights = alpaca_paper.compute_v4_target_weights("combined")
-    stocks = set(weights) - {"SPY", "SHY"}
-    assert stocks and stocks <= set(universe)
-    assert np.isclose(sum(weights.values()), 1.0)
+def test_todays_constituents_replace_the_last_filing_for_new_signals() -> None:
+    last = history.load_reference_members().query("snapshot_date == snapshot_date.max()")
+    today = (set(last["ticker"]) - {"MMM"}) | {"NEWCO"}
+    now = iu.current_members(today, last, LATER[0]).set_index("ticker")
+    assert set(now.index) == today and now.loc["NEWCO", "weight"] == 0.0
+    assert now.loc["AAPL", "weight"] == last.set_index("ticker").loc["AAPL", "weight"]
+    for wrong in (set(list(today)[:300]), {f"X{i}" for i in range(500)}):
+        with pytest.raises(RuntimeError, match="looks wrong"):
+            iu.current_members(wrong, last, LATER[0])
+
+
+def test_dividend_with_an_impossible_yield_is_ignored() -> None:
+    days = pd.bdate_range("2026-01-01", periods=5)
+    closes = pd.Series(100.0, index=days)
+    assert np.isclose(iu.add_dividends(closes, pd.Series(0.01, index=days)).iloc[-1], 100 * 1.0001**4)
+    assert iu.add_dividends(closes, pd.Series(5.0, index=days)).iloc[-1] == 100.0
 
 
 def test_share_classes_use_the_broker_symbol(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,3 +246,20 @@ def test_share_classes_use_the_broker_symbol(monkeypatch: pytest.MonkeyPatch) ->
     assert [(o["side"], o["notional"]) for o in orders] == [("buy", 400.0)]  # one position, not two
     alpaca_paper.submit_paper_rebalance(orders, dry_run=False)
     assert sent[0]["symbol"] == "BRK.B"
+
+
+def test_dividends_follow_a_change_of_tag() -> None:
+    calendar = pd.bdate_range("2025-01-01", "2025-06-30")
+    row = lambda start, end: {"start": start, "end": end, "val": 0.5, "filed": end}  # noqa: E731
+    facts = {
+        "facts": {
+            "us-gaap": {
+                "CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": [row("2025-01-01", "2025-03-31")]}},
+                "CommonStockDividendsPerShareCashPaid": {"units": {"USD/shares": [row("2025-04-01", "2025-06-30")]}},
+            }
+        }
+    }
+    paid = iu.daily_dividends(facts, calendar)
+    assert np.isclose(paid[:"2025-03-31"].sum(), 0.5) and np.isclose(paid["2025-04-01":].sum(), 0.5)
+    facts["facts"]["us-gaap"].pop("CommonStockDividendsPerShareCashPaid")
+    assert np.isclose(iu.daily_dividends(facts, calendar)["2025-04-01":].sum(), 0.5, atol=0.01)  # last filing carried on

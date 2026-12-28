@@ -210,7 +210,7 @@ def run_phase_b_pipeline() -> None:
     all_tickers = list(eq_px.columns) + ["IEF", SAFE_ASSET]
     combined_px = pd.concat([eq_px, etf_px[["IEF", SAFE_ASSET]]], axis=1).reindex(etf_px.index).ffill()
     daily_rets = combined_px[all_tickers].pct_change().fillna(0.0)
-    month_ends = _month_end_trading_dates(etf_px.index)
+    month_ends = _month_end_trading_dates(etf_px.index, complete_only=True)
 
     tx_rate = 10.0 / 10_000.0
     start_dt = eval_dates[0]
@@ -268,7 +268,7 @@ def run_phase_b_pipeline() -> None:
             f"Sharpe={m['sharpe']:.2f} | Calmar={m['calmar']:.2f} | MaxDD={m['max_drawdown']*100:.2f}%"
         )
     print(f"Phase B Stock Turnover: {pb_turnover:.2f}x/yr | Latest Regime: {last_regime}")
-    print(f"Top Stock Picks ({eval_dates[-1].date()}): {last_selected}")
+    print(f"Top Stock Picks ({res_a.last_snapshot.as_of_date.date()}): {last_selected}")
 
     # Equity curve chart
     eq_curves = (1.0 + ret_df[["Combined_60_40", "QualityMom_Stocks", "AlphaEngine", "SPY_BuyHold", "Balanced_60_40"]]).cumprod()
@@ -327,9 +327,9 @@ def run_phase_b_pipeline() -> None:
         if w > 1e-4:
             combined_weights[t] = combined_weights.get(t, 0.0) + 0.40 * w
 
-    as_of_str = str(eval_dates[-1].date())
+    as_of_str = str(res_a.last_snapshot.as_of_date.date())
     os_lines = [
-        f"# Combined Institutional Order Sheet (60% ETF V3 / 40% Stocks) — As of {as_of_str}",
+        f"# Combined Institutional Order Sheet (60% ETF V3 / 40% Stocks) — Monthly Signal of {as_of_str}",
         "",
         f"- **Portfolio Value (Paper):** `$10,000.00`",
         f"- **Phase A Regime:** `{res_a.last_snapshot.regime_label}` | **Phase B Regime:** `{last_regime}`",

@@ -1,7 +1,8 @@
 """Keep the S&P 500 history current without rebuilding the reference files.
 
 The largest S&P 500 ETF (SPY) files its holdings with the SEC every quarter, about 60 days after the quarter ends.
-`update_index_members` reads the filings that are newer than the reference files and stores them in DuckDB.
+`update_index_members` reads the filings that are newer than the reference files and stores them in DuckDB. It also
+stores today's constituents, so the latest signals do not wait for the next filing.
 `update_departed_members` then keeps the prices of companies that left the index after the reference files were built,
 so survivorship bias does not creep back in. Everything here can be downloaded again if the database is lost.
 """
@@ -24,8 +25,9 @@ import numpy as np
 import pandas as pd
 import yfinance as yf
 
-from quant_engine.edgar_client import SEC_HEADERS, SEC_TICKERS_URL
-from quant_engine.sp500_universe import fetch_sp500_plus_global_constituents
+from quant_engine.edgar_client import DIVIDEND_TAGS, SEC_HEADERS, SEC_TICKERS_URL, fetch_facts
+from quant_engine.market_calendar import last_completed_session
+from quant_engine.sp500_universe import fetch_sp500_constituents
 from quant_engine.storage import DEFAULT_DB_PATH, _connect, missing_tables
 
 SPY_SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK0000884394.json"
@@ -33,6 +35,7 @@ SPY_FILING_URL = "https://www.sec.gov/Archives/edgar/data/884394/{accession}/pri
 FAILS_PAGE_URL = "https://www.sec.gov/data-research/sec-markets-data/fails-deliver-data"
 
 MEMBERS_TABLE = "sp500_live_members"  # snapshot_date, ticker, weight
+CURRENT_TABLE = "sp500_live_current"  # snapshot_date, ticker, weight: today's constituents
 COMPANIES_TABLE = "sp500_live_companies"  # ticker, name, sector, cik
 RENAMES_TABLE = "sp500_live_renames"  # old_ticker, new_ticker
 PRICES_TABLE = "sp500_departed_prices"  # trade_date, ticker, adj_close
@@ -43,6 +46,7 @@ _NAME_NOISE = re.compile(r"\b(the|inc|corp|corporation|co|company|cos|plc|ltd|li
 # A holding list that is this incomplete is a parsing problem, not an index change.
 _MIN_HOLDINGS, _MIN_MAPPED = 480, 0.99
 _MAX_FAILS_GAP_DAYS = 25
+_MIN_OVERLAP = 0.90  # of today's constituents with the last quarterly list
 
 
 @dataclass(frozen=True)
@@ -162,6 +166,15 @@ def _save(db_path: Path, table: str, df: pd.DataFrame, columns: str) -> None:
         con.close()
 
 
+def current_members(listed: set[str], last_list: pd.DataFrame, as_of: pd.Timestamp) -> pd.DataFrame:
+    """Today's constituents as one more list. Weights are those of the last filing, and zero for later additions."""
+    overlap = len(listed & set(last_list["ticker"])) / max(len(listed), 1)
+    if len(listed) < _MIN_HOLDINGS or overlap < _MIN_OVERLAP:
+        raise RuntimeError(f"The list of constituents looks wrong: {len(listed)} companies, {overlap:.0%} in the last filing.")
+    weight = last_list.set_index("ticker")["weight"].reindex(sorted(listed)).fillna(0.0)
+    return weight.rename_axis("ticker").reset_index().assign(snapshot_date=as_of)
+
+
 def update_index_members(db_path: Path = DEFAULT_DB_PATH, attempts: int = 3) -> IndexUpdate:
     """Read every holdings report newer than the reference files and store members, new companies and renames."""
     from quant_engine.sp500_history import load_reference_companies, load_reference_members, load_security_ids
@@ -170,7 +183,7 @@ def update_index_members(db_path: Path = DEFAULT_DB_PATH, attempts: int = 3) -> 
     companies = load_reference_companies()
     known = load_security_ids()
     filings = new_filings(json.loads(_get(SPY_SUBMISSIONS_URL, attempts)), reference["snapshot_date"].max())
-    constituents = fetch_sp500_plus_global_constituents().set_index("ticker")
+    constituents = fetch_sp500_constituents().set_index("ticker")
     sec = json.loads(_get(SEC_TICKERS_URL)).values()
     ciks = {str(e["ticker"]).upper().replace(".", "-"): int(e["cik_str"]) for e in sec}
     listed = set(constituents.index)
@@ -192,16 +205,20 @@ def update_index_members(db_path: Path = DEFAULT_DB_PATH, attempts: int = 3) -> 
 
     renames = find_renames(known, symbols, listed)
     members = pd.concat(snapshots) if snapshots else reference.iloc[0:0]
-    added = sorted(set(members["ticker"]) - set(companies["ticker"]))
+    quarterly = snapshots[-1] if snapshots else reference[reference["snapshot_date"] == reference["snapshot_date"].max()]
+    current = current_members(listed, quarterly.assign(ticker=quarterly["ticker"].replace(renames)), last_completed_session())
+    known_tickers = set(companies["ticker"].replace(renames))
+    added = sorted((set(members["ticker"].replace(renames)) | listed) - known_tickers)
     live_companies = pd.DataFrame(
         {
             "ticker": added,
-            "name": [titles[t] for t in added],
+            "name": [constituents["name"].get(t) or titles.get(t, t) for t in added],
             "sector": [constituents["sector"].get(t, "Unknown") for t in added],
             "cik": pd.array([ciks.get(t) for t in added], dtype="Int64"),
         }
     )
-    _save(db_path, MEMBERS_TABLE, members, "snapshot_date::DATE AS snapshot_date, ticker::VARCHAR AS ticker, weight::DOUBLE AS weight")
+    for table, df in ((MEMBERS_TABLE, members), (CURRENT_TABLE, current)):
+        _save(db_path, table, df, "snapshot_date::DATE AS snapshot_date, ticker::VARCHAR AS ticker, weight::DOUBLE AS weight")
     _save(db_path, COMPANIES_TABLE, live_companies, "ticker::VARCHAR AS ticker, name::VARCHAR AS name, sector::VARCHAR AS sector, cik::BIGINT AS cik")
     _save(
         db_path,
@@ -210,7 +227,9 @@ def update_index_members(db_path: Path = DEFAULT_DB_PATH, attempts: int = 3) -> 
         "old_ticker::VARCHAR AS old_ticker, new_ticker::VARCHAR AS new_ticker",
     )
     latest = max([reference["snapshot_date"].max(), *filings])
-    print(f"[INDEX] Latest members: {latest.date()} | new lists: {len(filings)} | new companies: {added} | renames: {renames}")
+    joined, left = sorted(listed - set(quarterly["ticker"].replace(renames))), sorted(set(quarterly["ticker"].replace(renames)) - listed)
+    print(f"[INDEX] Since the list of {latest.date()}: joined {joined}, left {left}")
+    print(f"[INDEX] New lists: {len(filings)} | new companies: {added} | renames: {renames}")
     if unmapped:
         print(f"[INDEX] Warning: could not identify {sorted(unmapped)}.")
     return IndexUpdate(latest, len(filings), renames, tuple(sorted(unmapped)))
@@ -268,11 +287,48 @@ def closes_from_fails(
     return closes.iloc[: gaps[0] + 1] if len(gaps) else closes
 
 
+def daily_dividends(facts: dict, calendar: pd.DatetimeIndex) -> pd.Series:
+    """Declared dividends in USD per share and trading day, spread evenly over the period each filing covers."""
+    out = pd.Series(np.nan, index=calendar)
+    for tag in DIVIDEND_TAGS:
+        rows = facts.get("facts", {}).get("us-gaap", {}).get(tag, {}).get("units", {}).get("USD/shares", [])
+        df = pd.DataFrame([r for r in rows if r.get("start") and r["val"] >= 0], columns=["start", "end", "val", "filed"])
+        if df.empty:
+            continue
+        df[["start", "end"]] = df[["start", "end"]].apply(pd.to_datetime)
+        df = df.sort_values("filed").drop_duplicates(["start", "end"])
+        days = (df["end"] - df["start"]).dt.days
+        paid = pd.Series(np.nan, index=calendar)
+        for shortest, longest in ((330, 380), (240, 290), (150, 200), (70, 110)):  # quarters overwrite longer periods
+            for row in df[days.between(shortest, longest)].itertuples():
+                covered = (calendar >= row.start) & (calendar <= row.end)
+                paid[covered] = row.val / max(covered.sum(), 1)
+        out = out.combine_first(paid)  # companies change tags over the years
+    return out.ffill(limit=130).fillna(0.0)  # the last quarters before a delisting are often never filed
+
+
+def _dividends_of(ticker: str, cik: int | None, calendar: pd.DatetimeIndex) -> pd.Series:
+    if cik is not None:
+        try:
+            return daily_dividends(fetch_facts(cik), calendar)
+        except OSError as exc:
+            print(f"[INDEX] Warning: no dividends for {ticker} ({exc}).")
+    return pd.Series(0.0, index=calendar)
+
+
+def add_dividends(closes: pd.Series, dividends: pd.Series) -> pd.Series:
+    """Total-return prices from closes. A yield above 15% a year is a unit error or a special payout, and is ignored."""
+    before = closes.shift(1)
+    yields = dividends.reindex(closes.index).fillna(0.0) / before
+    returns = closes / before - 1.0 + yields.where(yields * 252 < 0.15, 0.0)
+    return (1.0 + returns.fillna(0.0)).cumprod() * closes.iloc[0] if len(closes) else closes
+
+
 def update_departed_members(calendar: pd.DatetimeIndex, covered: set[str], db_path: Path = DEFAULT_DB_PATH) -> dict[str, int | None]:
     """Store prices, after the reference files end, of members the app no longer downloads because they left the index.
 
-    Yahoo drops delisted companies, so their last prices come from the SEC fails-to-deliver files. Those closes carry
-    no dividends. Returns their SEC company ids (None if unknown), to keep their fundamentals current too.
+    Yahoo drops delisted companies, so their last prices come from the SEC fails-to-deliver files, plus the dividends
+    in their own filings. Returns their SEC company ids (None if unknown), to keep their fundamentals current too.
     """
     from quant_engine.sp500_history import load_companies, load_members, load_reference_prices, load_security_ids
 
@@ -284,6 +340,8 @@ def update_departed_members(calendar: pd.DatetimeIndex, covered: set[str], db_pa
         t for t in set(recent["ticker"]) - covered
         if t not in reference.columns or reference[t].last_valid_index() >= built - pd.Timedelta(days=10)
     )
+    known_ciks = companies.dropna(subset=["cik"]).set_index("ticker")["cik"]
+    ciks = {t: int(known_ciks[t]) if t in known_ciks.index else None for t in departed}
     empty = pd.Series(dtype=float, index=pd.DatetimeIndex([]))
     found: dict[str, pd.Series] = {}
     if departed:
@@ -304,6 +362,8 @@ def update_departed_members(calendar: pd.DatetimeIndex, covered: set[str], db_pa
         for ticker in missing:
             own_ids = set(ids.loc[ids["ticker"] == ticker, "security_id"])
             source = closes_from_fails(fails, ticker, own_ids, calendar, last_seen[ticker])
+            source = source.reindex(calendar[(calendar >= source.index[0]) & (calendar <= source.index[-1])]).ffill() if len(source) else source
+            source = add_dividends(source, _dividends_of(ticker, ciks[ticker], calendar))
             found[ticker] = splice(reference[ticker] if ticker in reference.columns else empty, source)
 
     rows = [pd.DataFrame({"trade_date": s.index, "ticker": t, "adj_close": s.to_numpy(dtype=float)}) for t, s in found.items()]
@@ -311,8 +371,7 @@ def update_departed_members(calendar: pd.DatetimeIndex, covered: set[str], db_pa
     _save(db_path, PRICES_TABLE, table, "trade_date::DATE AS trade_date, ticker::VARCHAR AS ticker, adj_close::DOUBLE AS adj_close")
     if departed:
         print(f"[INDEX] Members that left since {built.date()}: {departed} | from SEC files: {missing}")
-    cik = companies.dropna(subset=["cik"]).set_index("ticker")["cik"]
-    return {t: int(cik[t]) if t in cik.index else None for t in departed}
+    return ciks
 
 
 def read_live(table: str, db_path: Path | None) -> pd.DataFrame | None:

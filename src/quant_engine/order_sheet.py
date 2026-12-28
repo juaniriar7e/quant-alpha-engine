@@ -15,7 +15,7 @@ from quant_engine.schemas import (
     SAFE_ASSET,
     StrategyConfig,
 )
-from quant_engine.signals import compute_target_weights_as_of
+from quant_engine.signals import SignalSnapshot, compute_target_weights_as_of
 
 DEFAULT_ORDER_JSON = Path("output/monthly_order_sheet.json")
 DEFAULT_ORDER_MD = Path("output/monthly_order_sheet.md")
@@ -27,18 +27,25 @@ def generate_monthly_order_sheet(
     portfolio_value_usd: float = 10_000.0,
     current_weights: dict[str, float] | None = None,
     cfg: StrategyConfig | None = None,
+    signal: SignalSnapshot | None = None,
+    target_weights: dict[str, float] | None = None,
 ) -> MonthlyOrderSheet:
-    """Generate today's auditable order sheet for human review or paper execution."""
+    """Generate an auditable order sheet for human review or paper execution.
+
+    Pass the backtest's `last_snapshot` and `final_weights` to get the portfolio it holds now. Without them, the sheet
+    is a new signal as of the last price.
+    """
     cfg = cfg or StrategyConfig()
     px = prices_wide[list(FULL_UNIVERSE)].dropna().sort_index()
     as_of = px.index[-1]
-    snap = compute_target_weights_as_of(px, macro_wide, as_of, cfg)
+    snap = signal or compute_target_weights_as_of(px, macro_wide, as_of, cfg)
+    targets = target_weights or snap.weights
 
     cur_w = current_weights or {t: (1.0 if t == SAFE_ASSET else 0.0) for t in FULL_UNIVERSE}
     orders: list[OrderRecommendation] = []
 
     for ticker in FULL_UNIVERSE:
-        tw = round(float(snap.weights.get(ticker, 0.0)), 4)
+        tw = round(float(targets.get(ticker, 0.0)), 4)
         cw = round(float(cur_w.get(ticker, 0.0)), 4)
         dw = round(tw - cw, 4)
         if tw == 0.0 and cw == 0.0:
@@ -83,13 +90,14 @@ def generate_monthly_order_sheet(
 
     return MonthlyOrderSheet(
         as_of_date=as_of.date(),
+        signal_date=snap.as_of_date.date(),
         generated_at=datetime.now(timezone.utc),
         portfolio_value_usd=portfolio_value_usd,
         regime_label=snap.regime_label,  # type: ignore[arg-type]
         vix_level=round(snap.vix_level, 2) if snap.vix_level is not None else None,
         yield_curve_10y2y=round(snap.yield_curve_10y2y, 2) if snap.yield_curve_10y2y is not None else None,
         realized_portfolio_vol_est=snap.est_portfolio_vol,
-        cash_proxy_weight=round(snap.weights[SAFE_ASSET], 4),
+        cash_proxy_weight=round(targets[SAFE_ASSET], 4),
         orders=orders,
     )
 
@@ -111,6 +119,7 @@ def export_order_sheet(
     lines = [
         f"# Monthly Rebalance Order Sheet — As of {sheet.as_of_date}",
         "",
+        f"- **Last Monthly Signal:** `{sheet.signal_date}`",
         f"- **Regime:** `{sheet.regime_label}`",
         f"- **Portfolio Value (Paper):** `${sheet.portfolio_value_usd:,.2f}`",
         f"- **VIX (FRED):** `{sheet.vix_level}` | **10Y-2Y Yield Spread:** `{sheet.yield_curve_10y2y}`",

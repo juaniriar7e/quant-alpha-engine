@@ -1,7 +1,8 @@
 # Quant Alpha Engine V4 — Final Institutional Tearsheet
 
 - **Evaluation Window:** `2011-02-01` to `2026-12-24`
-- **Iron Rule Winner (Stock Sleeve):** `EqualWeight_4Factor` (selected strictly on OOS Sharpe)
+- **Stock Sleeve Model:** `EqualWeight_4Factor`, fixed. Sharpe `0.68` vs `0.67` for `Purged_Ridge_ML`
+- **Portfolio Now:** last monthly signal `2026-11-30`, see `v4_portfolio.json`
 - **V4 ETF Circuit Breaker Triggers:** `16`
 - **Stock Universe:** the `20` largest S&P 500 companies on each date (no survivorship bias)
 - **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)

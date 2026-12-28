@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
+import json
 import shutil
 import urllib.error
+import urllib.request
 from pathlib import Path
 
 import duckdb
@@ -12,7 +15,7 @@ import pandas as pd
 import pytest
 from streamlit.testing.v1 import AppTest
 
-from quant_engine import alpaca_paper, bootstrap, pipeline, sp500_edgar
+from quant_engine import alpaca_paper, bootstrap, edgar_client, pipeline, sp500_edgar
 from quant_engine.edgar_client import (
     FUNDAMENTALS_BASIS_LINE,
     FUNDAMENTALS_TABLE,
@@ -174,14 +177,14 @@ def test_v4_inputs_download_only_what_is_missing(tmp_path: Path, monkeypatch: py
     def market(db_path: Path) -> None:
         calls.append("market")
         with duckdb.connect(str(db_path)) as con:
-            for t in bootstrap.MARKET_TABLES:
-                con.execute(f"CREATE OR REPLACE TABLE {t} AS SELECT 1 AS x")
+            con.execute("CREATE OR REPLACE TABLE market_prices_daily AS SELECT 'SPY' AS ticker, current_date AS trade_date")
+            con.execute("CREATE OR REPLACE TABLE macro_fred_daily AS SELECT 'VIXCLS' AS series_id")
 
     def loader(name: str, table: str):
         def run(tickers: list[str], db_path: Path) -> None:
             calls.append(name)
             with duckdb.connect(str(db_path)) as con:
-                con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT unnest(?) AS ticker", [tickers])
+                con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT unnest(?) AS ticker, current_date AS trade_date", [tickers])
 
         return run
 
@@ -199,6 +202,11 @@ def test_v4_inputs_download_only_what_is_missing(tmp_path: Path, monkeypatch: py
         con.execute("DELETE FROM equity_prices_daily WHERE ticker = 'GE'")
     bootstrap.ensure_v4_inputs(db)
     assert calls == ["market", "sec", "px"] * 2 + ["px"]
+    # Another button refreshed the ETF prices alone.
+    with duckdb.connect(str(db)) as con:
+        con.execute("UPDATE equity_prices_daily SET trade_date = trade_date - 1")
+    bootstrap.ensure_v4_inputs(db)
+    assert calls[-2:] == ["sec", "px"] and calls.count("market") == 2
 
 
 def test_sp500_ingest_resumes_and_refetches_old_filers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -211,16 +219,16 @@ def test_sp500_ingest_resumes_and_refetches_old_filers(tmp_path: Path, monkeypat
             "('A', current_date - 10, current_date - 40, '10-Q', 0, 0, 0, 0), "
             "('B', current_date - 200, current_date - 230, '10-Q', 0, 0, 0, 0)"
         )
-    fetched: list[str] = []
+    fetched: list[int] = []
 
-    def fake_http(url: str) -> dict:
-        fetched.append(url)
+    def fake_facts(cik: int) -> dict:
+        fetched.append(cik)
         return _facts(12)
 
     monkeypatch.setattr(sp500_edgar, "fetch_ticker_to_cik", lambda: {"A": 1, "B": 2})
-    monkeypatch.setattr(sp500_edgar, "_http_get_json", fake_http)
+    monkeypatch.setattr(sp500_edgar, "fetch_facts", fake_facts)
     sp500_edgar.ingest_sp500_edgar(db)
-    assert fetched == [sp500_edgar.SEC_FACTS_URL_TMPL.format(cik=2)]
+    assert fetched == [2]
     fund = sp500_edgar.load_sp500_fundamentals(db)
     assert len(fund[fund["ticker"] == "A"]) == 1
     assert np.isclose(fund[fund["ticker"] == "B"]["roa"].iloc[-1], 0.2)  # old rows replaced, not duplicated
@@ -229,17 +237,22 @@ def test_sp500_ingest_resumes_and_refetches_old_filers(tmp_path: Path, monkeypat
 
 def test_sec_download_retries_transient_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
+    everything = _facts(12)
+    everything["facts"]["us-gaap"]["Goodwill"] = {"description": 'not "Assets": {"units": 1}'}
+    text = json.dumps({"facts": {"ifrs-full": {"Assets": "another standard"}, **everything["facts"]}})
 
-    def flaky(url: str) -> dict:
-        calls.append(url)
+    def flaky(request: urllib.request.Request, timeout: float) -> io.BytesIO:
+        calls.append(request.full_url)
         if len(calls) < 3:
             raise urllib.error.URLError("reset")
-        return {"facts": {}}
+        return io.BytesIO(text.encode())
 
-    monkeypatch.setattr(sp500_edgar, "_http_get_json", flaky)
-    monkeypatch.setattr(sp500_edgar.time, "sleep", lambda _: None)
-    assert sp500_edgar._fetch_facts(1) == {"facts": {}}
+    monkeypatch.setattr(edgar_client.urllib.request, "urlopen", flaky)
+    monkeypatch.setattr(edgar_client.time, "sleep", lambda _: None)
+    facts = edgar_client.fetch_facts(1)
     assert len(calls) == 3
+    del everything["facts"]["us-gaap"]["Goodwill"]
+    assert facts["facts"]["us-gaap"] == everything["facts"]["us-gaap"]  # only the needed items, from the right standard
 
 
 def test_failed_download_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

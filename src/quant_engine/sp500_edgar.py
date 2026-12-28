@@ -1,4 +1,4 @@
-"""Full S&P 500 + Global ADRs Point-in-Time SEC EDGAR Fundamental Ingester.
+"""Full S&P 500 Point-in-Time SEC EDGAR Fundamental Ingester.
 
 Extracts strictly point-in-time `10-K` and `10-Q` USD facts indexed by `filed_date`
 (NEVER `period_end`!) into DuckDB table `sec_edgar_fundamentals_sp500_ttm`.
@@ -9,7 +9,6 @@ Resumable: skips tickers whose latest filing is recent, and re-fetches the ones 
 from __future__ import annotations
 
 import time
-import urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -19,23 +18,19 @@ import pandas as pd
 from quant_engine.edgar_client import (
     EQUITY_TAGS,
     NET_INCOME_TAGS,
+    OCF_TAGS,
     REVENUE_TAGS,
-    SEC_FACTS_URL_TMPL,
     _extract_ttm_series,
     _extract_us_gaap_series,
-    _http_get_json,
+    fetch_facts,
     fetch_ticker_to_cik,
 )
 from quant_engine.sp500_universe import load_sp500_constituents
-from quant_engine.storage import DEFAULT_DB_PATH, _connect
+from quant_engine.storage import DEFAULT_DB_PATH, _connect, release_memory
 
 SP500_FUNDAMENTALS_TABLE = "sec_edgar_fundamentals_sp500_ttm"
 # Companies file every quarter, so an older latest filing means a newer one should be available.
 REFETCH_AFTER_DAYS = 95
-OCF_TAGS: tuple[str, ...] = (
-    "NetCashProvidedByUsedInOperatingActivities",
-    "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
-)
 
 
 def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
@@ -82,21 +77,6 @@ def _parse_sp500_facts(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
     ].dropna(subset=["filed_date"])
     out = out.dropna(how="all", subset=["operating_margin", "roa", "equity_ratio", "ocf_to_assets"])
     return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
-
-
-def _fetch_facts(cik: int, attempts: int = 3) -> dict[str, Any]:
-    """Download companyfacts, retrying transient failures (404 means the company has none)."""
-    for attempt in range(1, attempts + 1):
-        try:
-            return _http_get_json(SEC_FACTS_URL_TMPL.format(cik=cik))
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404 or attempt == attempts:
-                raise
-        except OSError:
-            if attempt == attempts:
-                raise
-        time.sleep(2.0 * attempt)
-    raise AssertionError("unreachable")
 
 
 def _ensure_table(con: Any) -> None:
@@ -147,7 +127,7 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH, departed: dict[str, int 
         if cik is None:
             return None
         try:
-            return _parse_sp500_facts(ticker, _fetch_facts(cik))
+            return _parse_sp500_facts(ticker, fetch_facts(cik))
         except Exception as exc:
             failed.append(ticker)
             print(f"[SP500-EDGAR] Warning: {ticker} failed ({exc}); the next refresh will retry it.")
@@ -186,6 +166,7 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH, departed: dict[str, int 
                 con.unregister("_tmp_s5_fund")
             finally:
                 con.close()
+        release_memory()  # each company's full history is several MB
         print(f"[{min(start + 50, len(todo))}/{len(todo)}] fetched={fetched} (saved batch to DuckDB)")
 
     con = _connect(db_path)
@@ -200,15 +181,14 @@ def ingest_sp500_edgar(db_path: Path = DEFAULT_DB_PATH, departed: dict[str, int 
     return n_companies, n_rows
 
 
-def load_sp500_fundamentals(db_path: Path = DEFAULT_DB_PATH, include_departed: bool = False) -> pd.DataFrame:
-    """Fundamentals of the current constituents, and of companies that left the index if `include_departed`."""
-    where = "" if include_departed else "WHERE ticker IN (SELECT ticker FROM sp500_constituents)"
+def load_sp500_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
+    """Downloaded fundamentals of the current constituents and of the members that left recently."""
     con = _connect(db_path)
     try:
         df = con.execute(
             f"""
             SELECT ticker, filed_date, period_end, form, operating_margin, roa, equity_ratio, ocf_to_assets
-            FROM {SP500_FUNDAMENTALS_TABLE} {where}
+            FROM {SP500_FUNDAMENTALS_TABLE}
             ORDER BY ticker, filed_date, period_end
             """
         ).df()

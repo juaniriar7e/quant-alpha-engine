@@ -26,12 +26,12 @@ Tickers ending in `.OLD` belong to delisted companies.
 
 ## Known limits
 
-- Between two filings the list is up to six months old (three since 2019).
+- In the backtests, the list on a date can be up to six months old (three since 2019). For the latest signals the app
+  downloads today's constituents every day.
 - Dividends of delisted companies are spread evenly over the period they cover; 28 of the 109 report none.
 - Spin-offs of six delisted companies are treated as a zero return on that day.
 - SVB and Signature Bank are written down to zero on the day trading stopped.
 - First Republic and Signature Bank do not file with the SEC, so they have no fundamentals and are never picked.
-- A holdings report is published about 60 days after the quarter ends, so the latest list is up to five months old. The
-  dashboard warns when it is more than 170 days old, which means that the automatic update is failing.
-- For companies delisted after 2026-12-27, prices come from the SEC files without dividends.
+- A holdings report is published about 60 days after the quarter ends. The dashboard warns when the latest one is more
+  than 170 days old, which means that the automatic update is failing.
 - A company that joins and leaves the index between two updates is stored without a sector.

@@ -71,7 +71,7 @@ def test_app_tables_take_precedence_and_predecessors_fill_the_past(monkeypatch: 
     ref = history._read_parquet("sp500_fundamentals.parquet")
     disney = ref[ref["ticker"] == "DIS"]
     current = disney[disney["filed_date"] >= pd.Timestamp("2019-05-01")].assign(roa=0.123)
-    monkeypatch.setattr(history, "load_sp500_fundamentals", lambda _db, include_departed: current.copy())
+    monkeypatch.setattr(history, "load_sp500_fundamentals", lambda _db: current.copy())
     out = history.load_history_fundamentals()
     out = out[out["ticker"] == "DIS"]
     assert (out.loc[out["filed_date"] >= "2019-05-01", "roa"].dropna() == 0.123).all()
@@ -162,12 +162,11 @@ def app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     return AppTest.from_file(str(DASHBOARD), default_timeout=60)
 
 
-def test_dashboard_shows_v7_and_warns_about_v6(app: AppTest) -> None:
+def test_dashboard_shows_v7(app: AppTest) -> None:
     app.run()
     assert not app.exception
     assert any("Pre-registered bar" in m.value for m in app.markdown)
     assert any(len(d.value) == v7.N_STOCKS and "V7_Score" in d.value.columns for d in app.dataframe)
-    assert any("V6 backtest only includes companies that are in the index today" in w.value for w in app.warning)
 
 
 def test_dashboard_without_v7_results(app: AppTest) -> None:
@@ -180,7 +179,7 @@ def test_dashboard_without_v7_results(app: AppTest) -> None:
 def test_dashboard_survives_an_update_with_old_modules_in_memory(app: AppTest, monkeypatch: pytest.MonkeyPatch) -> None:
     import quant_engine.bootstrap as old
 
-    monkeypatch.delattr(old, "ensure_v7_inputs")  # what a running app has in memory right after a deploy
+    monkeypatch.delattr(old, "ensure_sp500_inputs")  # what a running app has in memory right after a deploy
     monkeypatch.setitem(sys.modules, "quant_engine.bootstrap", old)
     monkeypatch.setattr(sys, "_quant_engine_version", 0, raising=False)
     app.run()

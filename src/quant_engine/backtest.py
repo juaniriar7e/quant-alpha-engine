@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from quant_engine.market_calendar import is_last_session_of_month
 from quant_engine.optimizer import apply_no_trade_band
 from quant_engine.schemas import FULL_UNIVERSE, SAFE_ASSET, StrategyConfig
 from quant_engine.signals import SignalSnapshot, compute_target_weights_as_of
@@ -23,7 +24,8 @@ class BacktestResult:
     regime_history: pd.DataFrame
     metrics: dict[str, dict[str, float]]
     stress_regimes: dict[str, dict[str, dict[str, float]]]
-    last_snapshot: SignalSnapshot
+    last_snapshot: SignalSnapshot  # the latest monthly signal
+    final_weights: dict[str, float]  # what the strategy holds from the last close on
     avg_annual_turnover: float
     total_tx_cost_pct: float
     circuit_breaker_triggers: int = 0
@@ -86,11 +88,17 @@ def compute_performance_metrics(
     }
 
 
-def _month_end_trading_dates(index: pd.DatetimeIndex) -> set[pd.Timestamp]:
-    """Identify the final trading day of every calendar month in the index."""
+def _month_end_trading_dates(index: pd.DatetimeIndex, complete_only: bool = False) -> set[pd.Timestamp]:
+    """Identify the final trading day of every calendar month in the index.
+
+    With `complete_only`, the last date only counts if its month is over. Otherwise it always counts, which is meant
+    for reports that rank stocks as of the latest close.
+    """
     s = pd.Series(index, index=index)
-    month_ends = s.resample("ME").last().dropna()
-    return set(month_ends.tolist())
+    month_ends = set(s.resample("ME").last().dropna().tolist())
+    if complete_only and len(index) and not is_last_session_of_month(index[-1]):
+        month_ends.discard(index[-1])
+    return month_ends
 
 
 def run_backtest(
@@ -107,7 +115,7 @@ def run_backtest(
 
     daily_rets = px.pct_change().fillna(0.0)
     dates = px.index
-    month_ends = _month_end_trading_dates(dates)
+    month_ends = _month_end_trading_dates(dates, complete_only=True)
 
     # Start trading at first month-end after warmup_days
     eligible_dates = [d for d in dates[warmup_days:] if d in month_ends]
@@ -325,6 +333,7 @@ def run_backtest(
         metrics=metrics,
         stress_regimes=stress_regimes,
         last_snapshot=last_snap,
+        final_weights=dict(zip(FULL_UNIVERSE, (pending_w if pending_w is not None else current_w).tolist())),
         avg_annual_turnover=avg_annual_turnover,
         total_tx_cost_pct=round(total_tx_cost, 4),
         circuit_breaker_triggers=cb_triggers,

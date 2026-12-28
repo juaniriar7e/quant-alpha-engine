@@ -8,12 +8,14 @@ chosen in hindsight. Computes 4 strictly point-in-time Z-scored factors:
   4. low_vol_z  (-1 * realized 63d annual volatility)
 
 Compares Equal-Weight 4-Factor Baseline vs Purged Walk-Forward Ridge(alpha=10.0) with a strict
-21-trading-day embargo, applies the Iron Rule (select OOS Sharpe winner), and generates
+21-trading-day embargo. The Iron Rule (OOS Sharpe) chose the baseline, which is now fixed. Generates
 `output/v4_final_tearsheet.md` and `output/v4_final_equity_curve.png`.
 """
 
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +26,7 @@ import numpy as np
 import pandas as pd
 from sklearn.linear_model import Ridge
 
-from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics, run_backtest
+from quant_engine.backtest import BacktestResult, _month_end_trading_dates, compute_performance_metrics, run_backtest
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE, load_equity_prices_wide
 from quant_engine.optimizer import hrp_weights
 from quant_engine.phase_b import get_latest_fundamentals_as_of
@@ -33,6 +35,10 @@ from quant_engine.sp500_history import V4_UNIVERSE_SIZE, load_largest_companies,
 from quant_engine.storage import load_macro_wide, load_prices_wide
 
 OUTPUT_DIR = Path("output")
+ETF_SHARE, STOCK_SHARE = 0.60, 0.40
+# Won the Iron Rule comparison. Both models are nearly tied, so picking the winner again on every run would swap the
+# whole stock sleeve back and forth, at a cost that no backtest includes.
+STOCK_MODEL = "EqualWeight_4Factor"
 FACTOR_COLS = ("momentum_z", "quality_z", "value_z", "low_vol_z")
 # Newly listed companies need a year of prices before they can be scored.
 MIN_SCORED = 17
@@ -141,12 +147,13 @@ def _run_stock_sleeve(
     top_k: int = 6,
     rank_buffer: int = 2,
     tx_cost_bps: float = 10.0,
-) -> pd.Series:
+) -> tuple[pd.Series, dict[str, float]]:
+    """Daily returns, and the weights held from the last close on."""
     tickers = list(eq_px.columns)
     all_tickers = tickers + ["IEF", SAFE_ASSET]
     combined_px = pd.concat([eq_px, etf_px[["IEF", SAFE_ASSET]]], axis=1).reindex(etf_px.index).ffill()
     daily_rets = combined_px[all_tickers].pct_change().fillna(0.0)
-    month_ends = _month_end_trading_dates(etf_px.index)
+    month_ends = _month_end_trading_dates(etf_px.index, complete_only=True)
     tx_rate = tx_cost_bps / 10_000.0
 
     current_w = np.zeros(len(all_tickers), dtype=float)
@@ -223,21 +230,53 @@ def _run_stock_sleeve(
             w_dict[def_target] = w_dict.get(def_target, 0.0) + rem
             pending_w = np.array([w_dict.get(t, 0.0) for t in all_tickers], dtype=float)
 
-    return pd.Series(rets_out, index=eval_dates)
+    final_w = pending_w if pending_w is not None else current_w
+    return pd.Series(rets_out, index=eval_dates), dict(zip(all_tickers, final_w.tolist()))
 
 
-def main() -> None:
-    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+@dataclass(frozen=True)
+class V4Run:
+    """The V4 backtest and the portfolio it holds now. Paper orders use the same run, so they cannot differ from it."""
+
+    etf: BacktestResult
+    returns: pd.DataFrame
+    metrics: dict[str, dict[str, float]]
+    stock_weights: dict[str, float]
+
+    @property
+    def as_of(self) -> pd.Timestamp:
+        return self.returns.index[-1]
+
+    @property
+    def last_signal(self) -> pd.Timestamp:
+        return self.etf.last_snapshot.as_of_date
+
+    @property
+    def target_weights(self) -> dict[str, float]:
+        """Combined portfolio from the last close on."""
+        out: dict[str, float] = {}
+        for share, sleeve in ((ETF_SHARE, self.etf.final_weights), (STOCK_SHARE, self.stock_weights)):
+            for ticker, w in sleeve.items():
+                out[ticker] = out.get(ticker, 0.0) + share * w
+        return out
+
+
+def run_v4() -> V4Run:
+    """Run both sleeves on the stored data."""
     etf_px = load_prices_wide()
     eq_px = load_equity_prices_wide()
     fund_df = load_v4_fundamentals()
     largest = load_largest_companies()
     macro_wide = load_macro_wide()
+    if eq_px.index[-1] != etf_px.index[-1]:
+        raise RuntimeError(
+            f"Stock prices end on {eq_px.index[-1].date()} and ETF prices on {etf_px.index[-1].date()}; refresh the market data."
+        )
 
     res_v4 = run_backtest(etf_px, macro_wide, cfg=StrategyConfig())
     eval_dates = res_v4.daily_returns.index
     trading_dates = eq_px.index
-    month_ends = sorted(_month_end_trading_dates(trading_dates))
+    month_ends = sorted(_month_end_trading_dates(trading_dates, complete_only=True))
 
     # Build monthly factor panel + 21-day forward vol-adjusted cross-sectional rank label
     panel_rows: list[pd.DataFrame] = []
@@ -265,29 +304,46 @@ def main() -> None:
     if scored.min() < MIN_SCORED:
         raise RuntimeError(f"Only {scored.min()} of {V4_UNIVERSE_SIZE} V4 stocks have data in some month; refresh the inputs.")
 
-    eq_4f = _run_stock_sleeve("equal_weight", panel_df, eq_px, etf_px, macro_wide, eval_dates, trading_dates)
-    ml_4f = _run_stock_sleeve("ridge_ml", panel_df, eq_px, etf_px, macro_wide, eval_dates, trading_dates)
+    eq_4f, stock_weights = _run_stock_sleeve("equal_weight", panel_df, eq_px, etf_px, macro_wide, eval_dates, trading_dates)
+    ml_4f, _ = _run_stock_sleeve("ridge_ml", panel_df, eq_px, etf_px, macro_wide, eval_dates, trading_dates)
 
     rf = res_v4.daily_returns["SHY_Cash"]
-    m_eq4 = compute_performance_metrics(eq_4f, rf_returns=rf)
-    m_ml4 = compute_performance_metrics(ml_4f, rf_returns=rf)
-
-    # Iron Rule: select OOS Sharpe winner
-    winner_name = "Purged_Ridge_ML" if m_ml4["sharpe"] > m_eq4["sharpe"] else "EqualWeight_4Factor"
-    winner_s = ml_4f if winner_name == "Purged_Ridge_ML" else eq_4f
-
-    comb_v4 = 0.60 * res_v4.daily_returns["AlphaEngine"] + 0.40 * winner_s
+    comb_v4 = ETF_SHARE * res_v4.daily_returns["AlphaEngine"] + STOCK_SHARE * eq_4f
     ret_df = pd.DataFrame(
         {
             "V4_Combined_60_40": comb_v4,
             "V4_ETF_Engine": res_v4.daily_returns["AlphaEngine"],
-            "EqualWeight_4Factor": eq_4f,
+            STOCK_MODEL: eq_4f,
             "Purged_Ridge_ML": ml_4f,
             "SPY_BuyHold": res_v4.daily_returns["SPY_BuyHold"],
             "Balanced_60_40": res_v4.daily_returns["Balanced_60_40"],
         }
     )
     metrics = {c: compute_performance_metrics(ret_df[c], rf_returns=rf) for c in ret_df.columns}
+    return V4Run(res_v4, ret_df, metrics, stock_weights)
+
+
+def write_portfolio(run: V4Run) -> None:
+    """Current V4 portfolio for the dashboard: what the paper orders aim for."""
+    rows = [
+        {
+            "Ticker": ticker,
+            "ETF_Engine_pct": round(run.etf.final_weights.get(ticker, 0.0) * 100, 2),
+            "Stock_Sleeve_pct": round(run.stock_weights.get(ticker, 0.0) * 100, 2),
+            "Target_Weight_pct": round(w * 100, 2),
+        }
+        for ticker, w in sorted(run.target_weights.items(), key=lambda x: -x[1])
+        if w > 1e-4
+    ]
+    data = {"as_of": str(run.as_of.date()), "last_signal": str(run.last_signal.date()), "weights": rows}
+    (OUTPUT_DIR / "v4_portfolio.json").write_text(json.dumps(data, indent=2) + "\n")
+
+
+def main() -> None:
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    run = run_v4()
+    write_portfolio(run)
+    ret_df, metrics, eval_dates = run.returns, run.metrics, run.returns.index
 
     # Equity curve chart
     eq_curves = (1.0 + ret_df).cumprod()
@@ -306,8 +362,10 @@ def main() -> None:
         "# Quant Alpha Engine V4 — Final Institutional Tearsheet",
         "",
         f"- **Evaluation Window:** `{eval_dates[0].date()}` to `{eval_dates[-1].date()}`",
-        f"- **Iron Rule Winner (Stock Sleeve):** `{winner_name}` (selected strictly on OOS Sharpe)",
-        f"- **V4 ETF Circuit Breaker Triggers:** `{res_v4.circuit_breaker_triggers}`",
+        f"- **Stock Sleeve Model:** `{STOCK_MODEL}`, fixed. Sharpe `{metrics[STOCK_MODEL]['sharpe']:.2f}` vs "
+        f"`{metrics['Purged_Ridge_ML']['sharpe']:.2f}` for `Purged_Ridge_ML`",
+        f"- **Portfolio Now:** last monthly signal `{run.last_signal.date()}`, see `v4_portfolio.json`",
+        f"- **V4 ETF Circuit Breaker Triggers:** `{run.etf.circuit_breaker_triggers}`",
         UNIVERSE_LINE,
         FUNDAMENTALS_BASIS_LINE,
         "",
