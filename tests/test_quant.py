@@ -183,6 +183,8 @@ def test_alpaca_no_accidental_short_on_fresh_cash_account() -> None:
     orders = build_safe_rebalance_orders(target_w, equity_usd=100_000.0, current_market_values={})
     assert len(orders) == 4
     assert all(o["side"] == "buy" for o in orders)
+    many = build_safe_rebalance_orders({f"T{i}": 1 / 57 for i in range(57)}, 99_999.99, {})
+    assert 99_999.0 < sum(o["notional"] for o in many) <= 99_999.99  # never more than the account has
     shy_order = next(o for o in orders if o["symbol"] == "SHY")
     assert np.isclose(shy_order["notional"], 40_000.0, atol=1e-2)
 

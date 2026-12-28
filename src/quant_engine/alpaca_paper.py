@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import urllib.error
@@ -164,7 +165,7 @@ def build_safe_rebalance_orders(
                     "side": "buy",
                     "type": "market",
                     "time_in_force": "day",
-                    "notional": round(delta, 2),
+                    "notional": math.floor(delta * 100) / 100,  # rounding up 50 buys could exceed the account
                     "target_weight": round(tgt_w, 4),
                     "current_value": round(cur_mv, 2),
                 }

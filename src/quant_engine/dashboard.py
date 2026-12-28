@@ -126,8 +126,8 @@ def _render_auto_paper(path: Path) -> None:
     log = read_log(path)
     if log.empty:
         st.info(
-            "Not running yet. Add the repository secrets APCA_API_KEY_ID and APCA_API_SECRET_KEY in GitHub "
-            "(Settings > Secrets and variables > Actions). It then trades by itself on every market day."
+            "No run recorded yet. GitHub Actions trades by itself on every market day, as long as the repository secrets "
+            "APCA_API_KEY_ID and APCA_API_SECRET_KEY exist (Settings > Secrets and variables > Actions)."
         )
         return
     first, last = log.iloc[0], log.iloc[-1]
@@ -350,7 +350,6 @@ def render_dashboard() -> None:
                 st.dataframe(df_orders, use_container_width=True)
         else:
             st.info("No ETF signal yet. Press Refresh V7.")
-
 
     with tab3:
         _render_auto_paper(AUTO_LOG_PATH)
