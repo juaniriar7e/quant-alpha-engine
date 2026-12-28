@@ -1,4 +1,4 @@
-"""Official SEC EDGAR point-in-time XBRL fundamentals & equity price loader.
+"""Official SEC EDGAR client: point-in-time XBRL facts.
 
 Zero-lookahead guarantee: every fundamental fact is keyed by its SEC `filed` date
 (when the public actually received the filing), NEVER by `period_end`.
@@ -16,42 +16,10 @@ import time
 import urllib.error
 import urllib.request
 from collections import defaultdict
-from collections.abc import Sequence
-from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
-from pathlib import Path
 from typing import Any
 
-import duckdb
 import pandas as pd
-
-from quant_engine.data import download_yahoo, yahoo_rows
-from quant_engine.storage import DEFAULT_DB_PATH, _connect
-
-# Today's hand-picked large caps. Only used to measure how much choosing winners in hindsight inflates a backtest: the
-# strategies use `sp500_history.v4_universe_as_of`, the largest companies on each date.
-HINDSIGHT_UNIVERSE: tuple[str, ...] = (
-    "AAPL",
-    "MSFT",
-    "NVDA",
-    "GOOGL",
-    "AMZN",
-    "META",
-    "JPM",
-    "V",
-    "UNH",
-    "JNJ",
-    "LLY",
-    "XOM",
-    "CVX",
-    "CAT",
-    "HON",
-    "COST",
-    "WMT",
-    "PG",
-    "KO",
-    "HD",
-)
 
 SEC_HEADERS = {"User-Agent": "QuantAlphaEngine/1.0 (quant.research@local.dev)"}
 SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -81,8 +49,6 @@ REVENUE_TAGS: tuple[str, ...] = (
 FACT_TAGS = (*NET_INCOME_TAGS, *REVENUE_TAGS, *EQUITY_TAGS, *OCF_TAGS, *DIVIDEND_TAGS, "OperatingIncomeLoss", "Assets")
 VALID_FORMS = {"10-K", "10-Q", "10-K/A", "10-Q/A"}
 
-# TTM ratios live in their own table so ratios cached before the TTM fix are never read again.
-FUNDAMENTALS_TABLE = "sec_edgar_fundamentals_ttm"
 FUNDAMENTALS_BASIS_LINE = "- **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)"
 
 _ANNUAL_MIN_DAYS, _ANNUAL_MAX_DAYS = 350, 380  # covers 52/53-week fiscal years
@@ -255,182 +221,3 @@ def _extract_ttm_series(facts: dict[str, Any], tag_candidates: tuple[str, ...]) 
     df["period_end"] = pd.to_datetime(df["period_end"])
     df["filed_date"] = pd.to_datetime(df["filed_date"])
     return df.sort_values(["filed_date", "period_end", "form"]).reset_index(drop=True)
-
-
-def parse_company_fundamentals(ticker: str, facts: dict[str, Any]) -> pd.DataFrame:
-    """Compute strictly point-in-time ratios per SEC filing (flows are TTM)."""
-    rev = _extract_ttm_series(facts, REVENUE_TAGS).rename(columns={"val": "revenues"})
-    op_inc = _extract_ttm_series(facts, ("OperatingIncomeLoss",)).rename(
-        columns={"val": "operating_income"}
-    )
-    net_inc = _extract_ttm_series(facts, NET_INCOME_TAGS).rename(
-        columns={"val": "net_income"}
-    )
-    assets = _extract_us_gaap_series(facts, ("Assets",)).rename(columns={"val": "assets"})
-    equity = _extract_us_gaap_series(facts, EQUITY_TAGS).rename(
-        columns={"val": "equity"}
-    )
-
-    if assets.empty:
-        return pd.DataFrame(
-            columns=[
-                "ticker",
-                "filed_date",
-                "period_end",
-                "form",
-                "operating_margin",
-                "roa",
-                "equity_ratio",
-            ]
-        )
-
-    merged = assets.merge(equity, on=["period_end", "filed_date", "form"], how="outer")
-    merged = merged.merge(net_inc, on=["period_end", "filed_date", "form"], how="outer")
-    merged = merged.merge(op_inc, on=["period_end", "filed_date", "form"], how="outer")
-    merged = merged.merge(rev, on=["period_end", "filed_date", "form"], how="outer")
-
-    merged["operating_margin"] = merged.apply(
-        lambda r: (r["operating_income"] / r["revenues"])
-        if pd.notna(r["operating_income"]) and pd.notna(r["revenues"]) and r["revenues"] > 0
-        else float("nan"),
-        axis=1,
-    )
-    merged["roa"] = merged.apply(
-        lambda r: (r["net_income"] / r["assets"])
-        if pd.notna(r["net_income"]) and pd.notna(r["assets"]) and r["assets"] > 0
-        else float("nan"),
-        axis=1,
-    )
-    merged["equity_ratio"] = merged.apply(
-        lambda r: (r["equity"] / r["assets"])
-        if pd.notna(r["equity"]) and pd.notna(r["assets"]) and r["assets"] > 0
-        else float("nan"),
-        axis=1,
-    )
-
-    merged["ticker"] = ticker
-    out = merged[
-        ["ticker", "filed_date", "period_end", "form", "operating_margin", "roa", "equity_ratio"]
-    ].dropna(subset=["filed_date"])
-    # Keep only rows with at least one valid ratio
-    out = out.dropna(how="all", subset=["operating_margin", "roa", "equity_ratio"])
-    # Clip extreme one-off accounting spikes
-    for col in ("operating_margin", "roa", "equity_ratio"):
-        out[col] = out[col].clip(-2.0, 2.0)
-    return out.sort_values(["ticker", "filed_date", "period_end"]).reset_index(drop=True)
-
-
-def fetch_and_save_sec_fundamentals(tickers: Sequence[str], db_path: Path = DEFAULT_DB_PATH) -> int:
-    """Download SEC EDGAR companyfacts for `tickers` and save to DuckDB."""
-    print(f"[EDGAR] Fetching ticker->CIK mapping from {SEC_TICKERS_URL}...")
-    cik_map = fetch_ticker_to_cik()
-
-    def fetch(ticker: str) -> pd.DataFrame | None:
-        cik = cik_map.get(ticker) or cik_map.get(ticker.replace("-", "."))
-        if cik is None:
-            print(f"[EDGAR] Warning: CIK not found for {ticker}, skipping.")
-            return None
-        try:
-            return parse_company_fundamentals(ticker, fetch_facts(cik))
-        except Exception as exc:
-            print(f"[EDGAR] Error fetching {ticker} (CIK {cik:010d}): {exc}")
-            return None
-        finally:
-            time.sleep(0.3)  # with 4 downloads at a time, stays under the SEC limit of 10 requests per second
-
-    with ThreadPoolExecutor(4) as pool:
-        frames = [df for df in pool.map(fetch, tickers) if df is not None]
-
-    if not frames:
-        raise RuntimeError("No SEC EDGAR fundamentals fetched.")
-
-    full_df = pd.concat(frames, ignore_index=True)
-    con = _connect(db_path)
-    try:
-        con.register("_tmp_fund", full_df)
-        con.execute(
-            f"""
-            CREATE OR REPLACE TABLE {FUNDAMENTALS_TABLE} AS
-            SELECT
-                CAST(ticker AS VARCHAR) AS ticker,
-                CAST(filed_date AS DATE) AS filed_date,
-                CAST(period_end AS DATE) AS period_end,
-                CAST(form AS VARCHAR) AS form,
-                CAST(operating_margin AS DOUBLE) AS operating_margin,
-                CAST(roa AS DOUBLE) AS roa,
-                CAST(equity_ratio AS DOUBLE) AS equity_ratio
-            FROM _tmp_fund
-            ORDER BY ticker, filed_date, period_end
-            """
-        )
-        con.unregister("_tmp_fund")
-        count = int(con.execute(f"SELECT COUNT(*) FROM {FUNDAMENTALS_TABLE}").fetchone()[0])
-    finally:
-        con.close()
-    print(f"[EDGAR] Saved {count} rows to {FUNDAMENTALS_TABLE}.")
-    return count
-
-
-def fetch_and_save_equity_prices(
-    tickers: Sequence[str],
-    start: str = "2010-01-01",
-    end: str | None = None,
-    db_path: Path = DEFAULT_DB_PATH,
-) -> int:
-    """Download split/dividend-adjusted daily prices for `tickers` and save to DuckDB."""
-    print(f"[PRICES] Downloading {len(tickers)} equities ({start} -> {end or 'today'}) via yfinance...")
-    close, volume = download_yahoo(tickers, start, end)
-    if close.empty:
-        raise RuntimeError("Yahoo returned no stock prices; try again later.")
-    long_df = yahoo_rows(close[[t for t in tickers if t in close.columns]], volume)
-    con = _connect(db_path)
-    try:
-        con.register("_tmp_eq_px", long_df)
-        con.execute(
-            """
-            CREATE OR REPLACE TABLE equity_prices_daily AS
-            SELECT
-                CAST(trade_date AS DATE) AS trade_date,
-                CAST(ticker AS VARCHAR) AS ticker,
-                CAST(adj_close AS DOUBLE) AS adj_close,
-                CAST(volume AS DOUBLE) AS volume
-            FROM _tmp_eq_px
-            WHERE adj_close IS NOT NULL AND adj_close > 0
-            ORDER BY trade_date, ticker
-            """
-        )
-        con.unregister("_tmp_eq_px")
-        count = int(con.execute("SELECT COUNT(*) FROM equity_prices_daily").fetchone()[0])
-    finally:
-        con.close()
-    print(f"[PRICES] Saved {count} rows to equity_prices_daily.")
-    return count
-
-
-def load_fundamentals(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
-    con = _connect(db_path)
-    try:
-        df = con.execute(
-            f"""
-            SELECT ticker, filed_date, period_end, form, operating_margin, roa, equity_ratio
-            FROM {FUNDAMENTALS_TABLE}
-            ORDER BY ticker, filed_date, period_end
-            """
-        ).df()
-    finally:
-        con.close()
-    df["filed_date"] = pd.to_datetime(df["filed_date"])
-    df["period_end"] = pd.to_datetime(df["period_end"])
-    return df
-
-
-def load_equity_prices_wide(db_path: Path = DEFAULT_DB_PATH) -> pd.DataFrame:
-    con = _connect(db_path)
-    try:
-        df = con.execute(
-            "SELECT trade_date, ticker, adj_close FROM equity_prices_daily ORDER BY trade_date, ticker"
-        ).df()
-    finally:
-        con.close()
-    df["trade_date"] = pd.to_datetime(df["trade_date"])
-    return df.pivot(index="trade_date", columns="ticker", values="adj_close").sort_index().ffill()

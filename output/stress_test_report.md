@@ -1,8 +1,8 @@
-# Institutional 4-Part Stress & Robustness Report
+# V7 — Stress & Robustness Report
 
 - **Fundamentals Basis:** `TTM` (trailing twelve months, point-in-time)
 
-## Test 1 — Timing Luck Test (Phase A ETF V3)
+## Test 1 — Timing Luck (ETF engine, 60% of V7, since 2011)
 
 | Day Offset | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |
 | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -12,7 +12,7 @@
 | 15 | 7.79% | 11.15% | 0.61 | 0.32 | -24.29% |
 | **Std Dev** | **0.22%** | — | **0.030** | — | — |
 
-## Test 2 — Transaction Cost Stress Test (Phase A ETF V3)
+## Test 2 — Transaction Costs (ETF engine, 60% of V7, since 2011)
 
 | Tx Cost (bps/side) | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown | Total Tx Drag |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -21,23 +21,10 @@
 | 25 | 6.91% | 9.97% | 0.59 | 0.39 | -17.88% | 20.47% |
 | 50 | 5.54% | 9.99% | 0.46 | 0.28 | -20.07% | 40.93% |
 
-## Test 3 — Survivorship Bias Stress Test (Phase B Stocks)
-
-Same rules, two universes: 20 large caps picked today, and the 20 largest S&P 500 companies on each date.
-
-| Portfolio | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Phase B (picked today)** | 15.09% | 15.63% | 0.88 | 0.71 | -21.10% |
-| **Phase B (largest on each date)** | 8.88% | 15.40% | 0.54 | 0.32 | -27.90% |
-| **Combined 60/40 (picked today)** | 10.77% | 11.42% | 0.83 | 0.60 | -17.87% |
-| **Combined 60/40 (largest on each date)** | 8.33% | 11.37% | 0.64 | 0.41 | -20.55% |
-
-- **Survivorship bias in Phase B (CAGR):** `+6.21%`
-- **Survivorship bias in Combined 60/40 (CAGR):** `+2.44%`
-
-## Test 4 — Block-Bootstrap Monte Carlo (1,000 Paths × 5 Years, 21-Day Blocks)
+## Test 3 — Block-Bootstrap Monte Carlo (1,000 Paths × 5 Years, 21-Day Blocks, data since 2017)
 
 | Strategy | CAGR (5th / 50th / 95th) | Sharpe (5th / 50th / 95th) | MaxDD (95th Worst / 50th / 5th Best) |
 | :--- | :---: | :---: | :---: |
-| **AlphaEngine V3** | 0.75% / 7.76% / 14.58% | 0.12 / 0.80 / 1.48 | -23.97% / -13.39% / -8.55% |
-| **SPY_BuyHold** | 0.98% / 14.24% / 25.85% | 0.15 / 0.89 / 1.57 | -40.02% / -21.27% / -12.87% |
+| **V7** | 0.26% / 9.63% / 18.20% | 0.09 / 0.80 / 1.52 | -31.76% / -17.28% / -10.68% |
+| **SPY_BuyHold** | -0.18% / 14.52% / 27.80% | 0.10 / 0.83 / 1.57 | -44.86% / -25.14% / -13.72% |
+| **Balanced_60_40** | 0.62% / 8.96% / 16.99% | 0.11 / 0.85 / 1.61 | -28.26% / -15.97% / -8.78% |

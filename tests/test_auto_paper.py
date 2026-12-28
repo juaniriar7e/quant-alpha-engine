@@ -56,18 +56,19 @@ class Broker:
 
 @pytest.fixture
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    returns = pd.DataFrame({"V4_Combined_60_40": 0.01, "SPY_BuyHold": 0.02}, index=DAYS)
-    w = SimpleNamespace(broker=Broker(), day=DAYS[0], targets=dict(TARGETS), portfolios=0)
+    returns = pd.DataFrame({"V7": 0.01, "SPY_BuyHold": 0.02}, index=DAYS)
+    w = SimpleNamespace(broker=Broker(), day=DAYS[0], targets=dict(TARGETS), portfolios=0, signals=[])
 
-    def run_v4() -> SimpleNamespace:
+    def run_v7() -> SimpleNamespace:
         return SimpleNamespace(as_of=w.day, target_weights=w.targets, returns=returns.loc[: w.day])
 
     def wrote(_run: object) -> None:
         w.portfolios += 1
 
-    monkeypatch.setattr(auto_paper, "run_v4", run_v4)
+    monkeypatch.setattr(auto_paper, "run_v7", run_v7)
     monkeypatch.setattr(auto_paper, "write_portfolio", wrote)
-    monkeypatch.setattr(auto_paper, "ensure_order_inputs", lambda _mode: None)
+    monkeypatch.setattr(auto_paper, "ensure_order_inputs", lambda: None)
+    monkeypatch.setattr(auto_paper, "record_signal", lambda _run: w.signals.append(len(w.broker.sent)))
     monkeypatch.setattr(alpaca_paper, "load_macro_wide", lambda: pd.DataFrame({"VIXCLS": 15.0}, index=DAYS))
     monkeypatch.setattr(alpaca_paper, "attach_reference_prices", lambda orders, _as_of: orders)
     for module in (auto_paper, alpaca_paper):
@@ -86,7 +87,7 @@ def test_deviation_counts_cash() -> None:
 def test_it_only_trades_when_the_portfolio_changes(world: SimpleNamespace, tmp_path: Path) -> None:
     log, broker = tmp_path / "log.csv", world.broker
     auto_paper.run_daily(execute=True, log_path=log)
-    assert broker.sent == [("buy", "SPY"), ("buy", "BRK.B")]
+    assert broker.sent == [("buy", "SPY"), ("buy", "BRK.B")] and world.signals == [0]  # recorded before the orders
 
     assert "already recorded" in auto_paper.run_daily(execute=True, log_path=log)["status"]  # the second run of the day
     world.day, world.targets, broker.last_equity = DAYS[1], {"SPY": 0.61, "BRK-B": 0.39}, 100_900.0
@@ -97,7 +98,7 @@ def test_it_only_trades_when_the_portfolio_changes(world: SimpleNamespace, tmp_p
 
     rows = auto_paper.read_log(log)
     assert rows["date"].tolist() == list(DAYS[:3]) and rows["equity"].tolist() == [100_000.0, 100_900.0, 101_500.0]
-    assert np.allclose(rows["v4_model"], [1.0, 1.01, 1.0201]) and np.allclose(rows["spy"], [1.0, 1.02, 1.0404])
+    assert np.allclose(rows["v7_model"], [1.0, 1.01, 1.0201]) and np.allclose(rows["spy"], [1.0, 1.02, 1.0404])
     assert rows["orders"].tolist() == [2, 0, 2] and rows["failed"].sum() == 0 and world.portfolios == 3
 
 
@@ -144,7 +145,7 @@ def test_the_command_fails_when_an_order_fails(world: SimpleNamespace, tmp_path:
     world.broker.rejected = {"SPY"}
     with pytest.raises(SystemExit, match="1 orders were not placed"):
         auto_paper.main()
-    assert (tmp_path / "output" / "paper_account.csv").exists()  # recorded anyway
+    assert (tmp_path / "output" / "paper_v7.csv").exists()  # recorded anyway
 
 
 def test_nothing_is_sent_or_written_in_a_preview_or_with_the_market_closed(world: SimpleNamespace, tmp_path: Path) -> None:
@@ -153,14 +154,14 @@ def test_nothing_is_sent_or_written_in_a_preview_or_with_the_market_closed(world
     assert [o["status"] for o in preview["orders"]] == ["DRY_RUN", "DRY_RUN"]
     world.broker.is_open = False
     assert "closed" in auto_paper.run_daily(execute=True, log_path=log)["status"]
-    assert not world.broker.sent and not log.exists() and world.portfolios == 0
+    assert not world.broker.sent and not log.exists() and world.portfolios == 0 and not world.signals
 
 
 def test_a_day_without_prices_yet_leaves_a_gap_that_is_filled_later(world: SimpleNamespace) -> None:
-    returns = pd.DataFrame({"V4_Combined_60_40": 0.01, "SPY_BuyHold": 0.02}, index=DAYS)
+    returns = pd.DataFrame({"V7": 0.01, "SPY_BuyHold": 0.02}, index=DAYS)
     row = {"date": DAYS[0], "equity": 1.0, "deviation_pct": 0.0, "orders": 0, "failed": 0}
     log = auto_paper.update_log(auto_paper.read_log(Path("missing")), row, returns.iloc[:1])
     log = auto_paper.update_log(log, {**row, "date": DAYS[1]}, returns.iloc[:1])
-    assert np.isnan(log["v4_model"].iloc[1])
+    assert np.isnan(log["v7_model"].iloc[1])
     log = auto_paper.update_log(log, {**row, "date": DAYS[3]}, returns)  # the run of one day was missed
-    assert np.allclose(log["v4_model"], [1.0, 1.01, 1.01**3], atol=1e-5)
+    assert np.allclose(log["v7_model"], [1.0, 1.01, 1.01**3], atol=1e-5)

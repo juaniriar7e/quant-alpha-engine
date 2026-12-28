@@ -18,12 +18,11 @@ from streamlit.testing.v1 import AppTest
 from quant_engine import alpaca_paper, bootstrap, edgar_client, pipeline, sp500_edgar
 from quant_engine.edgar_client import (
     FUNDAMENTALS_BASIS_LINE,
-    FUNDAMENTALS_TABLE,
     NET_INCOME_TAGS,
     _extract_ttm_series,
 )
 from quant_engine.sp500_edgar import _parse_sp500_facts
-from quant_engine.sp500_v6_level1 import _compute_pit_fundamentals_with_deltas, macro_brake_status
+from quant_engine.sp500_history import get_latest_fundamentals_as_of
 from quant_engine.storage import missing_tables, save_macro_to_duckdb
 
 REPO = Path(__file__).resolve().parents[1]
@@ -67,22 +66,17 @@ def _facts(fy_end_month: int, ytd_first: bool = True, growth: float = 0.0) -> di
 def test_flat_earnings_give_same_ratios_for_any_fiscal_calendar(fy_end_month: int, ytd_first: bool) -> None:
     fund = _parse_sp500_facts("X", _facts(fy_end_month, ytd_first))
     for as_of in pd.date_range("2025-03-31", "2026-12-24", freq="ME"):
-        row = _compute_pit_fundamentals_with_deltas(fund, as_of).loc["X"]
+        row = _latest(fund, as_of)
         assert np.isclose(row["roa"], 0.20)
-        assert np.isclose(row["delta_roa"], 0.0)
         assert np.isclose(row["operating_margin"], 0.20)
-        assert np.isclose(row["accruals_quality"], 0.04)
+        assert np.isclose(row["ocf_to_assets"], 0.24)
 
 
-def test_delta_roa_measures_one_full_year_of_growth() -> None:
-    results = []
+def test_roa_adds_the_last_four_quarters() -> None:
+    ttm = sum(5.0 * 1.02 ** (22 - k) for k in range(4)) / 100.0  # TTM at 2026-09-30, the 23rd quarter
     for fy_end_month in (9, 12):
         fund = _parse_sp500_facts("X", _facts(fy_end_month, growth=0.02))
-        results.append(_compute_pit_fundamentals_with_deltas(fund, pd.Timestamp("2026-12-24")).loc["X"])
-    ttm = sum(5.0 * 1.02 ** (22 - k) for k in range(4)) / 100.0  # TTM at 2026-09-30, the 23rd quarter
-    for row in results:
-        assert np.isclose(row["roa"], ttm)
-        assert np.isclose(row["delta_roa"], ttm - ttm / 1.02**4)
+        assert np.isclose(_latest(fund, "2026-12-24")["roa"], ttm)
 
 
 def _income(rows: list[tuple[str, str, str, str, float]]) -> dict:
@@ -119,11 +113,15 @@ def test_net_income_falls_back_when_a_company_switches_tags() -> None:
     assert ttm.iloc[-1]["period_end"] == pd.Timestamp("2024-03-31") and ttm.iloc[-1]["val"] == 110.0
 
 
+def _latest(fund: pd.DataFrame, date: str | pd.Timestamp) -> pd.Series:
+    return get_latest_fundamentals_as_of(fund, pd.Timestamp(date)).set_index("ticker").loc["X"]
+
+
 def test_ratio_no_longer_reported_becomes_missing() -> None:
     fund = _parse_sp500_facts("X", _facts(12))
     fund.loc[fund["period_end"] > "2024-12-31", "operating_margin"] = np.nan
-    assert np.isclose(_compute_pit_fundamentals_with_deltas(fund, pd.Timestamp("2025-06-30")).loc["X", "operating_margin"], 0.2)
-    row = _compute_pit_fundamentals_with_deltas(fund, pd.Timestamp("2026-12-24")).loc["X"]
+    assert np.isclose(_latest(fund, "2025-06-30")["operating_margin"], 0.2)
+    row = _latest(fund, "2026-12-24")
     assert np.isnan(row["operating_margin"]) and np.isclose(row["roa"], 0.2)
 
 
@@ -135,21 +133,6 @@ def test_ttm_handles_52_53_week_fiscal_years() -> None:
     ]
     ttm = _extract_ttm_series(_income(rows), ("NetIncomeLoss",))
     assert ttm.iloc[-1]["val"] == 101.0
-
-
-@pytest.mark.parametrize(
-    ("inputs", "label"),
-    [
-        ((None, None, None), "NO DATA"),
-        ((15.0, None, 0.6), "NO DATA"),
-        ((15.0, 3.0, 0.6), "NORMAL"),
-        ((31.0, None, None), "DEFENSIVE (STOCKS -35%)"),
-        ((15.0, 5.5, 0.6), "DEFENSIVE (STOCKS -35%)"),
-        ((15.0, 3.0, 0.34), "DEFENSIVE (STOCKS -35%)"),
-    ],
-)
-def test_macro_brake_never_reports_normal_without_data(inputs: tuple, label: str) -> None:
-    assert macro_brake_status(*inputs) == label
 
 
 def _macro(tmp_path: Path) -> Path:
@@ -168,45 +151,6 @@ def test_pipeline_downloads_when_db_exists_without_prices(tmp_path: Path, monkey
     monkeypatch.setattr(pipeline, "ingest_all_market_data", fake_ingest)
     with pytest.raises(Downloaded):
         pipeline.run_full_pipeline(db_path=_macro(tmp_path))
-
-
-def test_v4_inputs_download_only_what_is_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    db = tmp_path / "q.duckdb"
-    calls: list[str] = []
-
-    def market(db_path: Path) -> None:
-        calls.append("market")
-        with duckdb.connect(str(db_path)) as con:
-            con.execute("CREATE OR REPLACE TABLE market_prices_daily AS SELECT 'SPY' AS ticker, current_date AS trade_date")
-            con.execute("CREATE OR REPLACE TABLE macro_fred_daily AS SELECT 'VIXCLS' AS series_id")
-
-    def loader(name: str, table: str):
-        def run(tickers: list[str], db_path: Path) -> None:
-            calls.append(name)
-            with duckdb.connect(str(db_path)) as con:
-                con.execute(f"CREATE OR REPLACE TABLE {table} AS SELECT unnest(?) AS ticker, current_date AS trade_date", [tickers])
-
-        return run
-
-    monkeypatch.setattr(bootstrap, "ingest_all_market_data", market)
-    monkeypatch.setattr(bootstrap.edgar_client, "fetch_and_save_sec_fundamentals", loader("sec", FUNDAMENTALS_TABLE))
-    monkeypatch.setattr(bootstrap.edgar_client, "fetch_and_save_equity_prices", loader("px", "equity_prices_daily"))
-    bootstrap.ensure_v4_inputs(db)
-    assert calls == ["market", "sec", "px"]
-    bootstrap.ensure_v4_inputs(db)
-    assert calls == ["market", "sec", "px"]
-    bootstrap.ensure_v4_inputs(db, refresh=True)
-    assert calls == ["market", "sec", "px"] * 2
-    # A database from before the point-in-time universe lacks companies that are no longer among the largest.
-    with duckdb.connect(str(db)) as con:
-        con.execute("DELETE FROM equity_prices_daily WHERE ticker = 'GE'")
-    bootstrap.ensure_v4_inputs(db)
-    assert calls == ["market", "sec", "px"] * 2 + ["px"]
-    # Another button refreshed the ETF prices alone.
-    with duckdb.connect(str(db)) as con:
-        con.execute("UPDATE equity_prices_daily SET trade_date = trade_date - 1")
-    bootstrap.ensure_v4_inputs(db)
-    assert calls[-2:] == ["sec", "px"] and calls.count("market") == 2
 
 
 def test_sp500_ingest_resumes_and_refetches_old_filers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -258,7 +202,7 @@ def test_sec_download_retries_transient_errors(monkeypatch: pytest.MonkeyPatch) 
 def test_failed_download_is_reported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(bootstrap, "ingest_all_market_data", lambda db_path: None)
     with pytest.raises(RuntimeError, match="market_prices_daily"):
-        bootstrap.ensure_market_data(tmp_path / "q.duckdb")
+        bootstrap.refresh_market_data(tmp_path / "q.duckdb")
 
 
 def test_tca_records_real_slippage_once_per_order(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -325,36 +269,20 @@ EXECUTE = "Execute Paper Rebalance"
 def test_dashboard_without_database(app: AppTest) -> None:
     app.run()
     assert not app.exception
-    assert next(m.value for m in app.metric if m.label == "Macro Brake") == "NO DATA"
-    assert not any("](v4_final_equity_curve.png)" in m.value for m in app.markdown)
-    assert EXECUTE in _labels(app)
+    assert [t.label for t in app.tabs][:2] == ["Overview", "Portfolio & Signals"] and len(app.tabs) == 5
+    assert {"Refresh V7", EXECUTE} <= _labels(app)
 
 
 def test_dashboard_flags_reports_from_before_the_ttm_fix(app: AppTest) -> None:
-    reports = [Path("output") / f for f in ("v4_final_tearsheet.md", "v6_level1_tearsheet.md", "stress_test_report.md")]
+    reports = [Path("output") / f for f in ("v7_tearsheet.md", "stress_test_report.md")]
     for path in reports:
         path.write_text("# Report\n")
     app.run()
-    assert sum("Outdated" in w.value for w in app.warning) == 4  # three reports plus the V6 ranking table
+    assert sum("Outdated" in w.value for w in app.warning) == 2
     for path in reports:
         path.write_text(f"# Report\n\n{FUNDAMENTALS_BASIS_LINE}\n")
     app.run()
     assert not any("Outdated" in w.value for w in app.warning)
-
-
-def test_stocks_without_eps_data_stay_visible_until_filtered(app: AppTest) -> None:
-    csv = Path("output/v6_level1_top15.csv")
-    df = pd.read_csv(csv)
-    df["EPS_Surprise_pct"] = [5.0] + [np.nan] * (len(df) - 1)
-    df.to_csv(csv, index=False)
-
-    def rows() -> int:
-        return len(next(d.value for d in app.dataframe if "V6_Score" in d.value.columns))
-
-    app.run()
-    assert rows() == len(df)
-    next(n for n in app.number_input if n.label.startswith("Min EPS")).set_value(0.0).run()
-    assert rows() == 1
 
 
 def test_alpaca_actions_locked_when_deployed_without_password(app: AppTest) -> None:

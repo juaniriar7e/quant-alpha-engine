@@ -25,16 +25,15 @@ from typing import Any, NamedTuple
 
 import pandas as pd
 
-from quant_engine.backtest import run_backtest
 from quant_engine.market_calendar import SESSION, last_completed_session
-from quant_engine.ml_alpha import V4Run, run_v4
-from quant_engine.schemas import StrategyConfig
-from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, load_prices_wide, missing_tables
+from quant_engine.storage import DEFAULT_DB_PATH, _connect, load_macro_wide, missing_tables
+from quant_engine.v7 import V7Run, run_v7
 
 PAPER_BASE_URL = "https://paper-api.alpaca.markets"
 
 _CLIENT_ID_RE = re.compile(r"^qae-(\d{8})-(\d+\.\d+)-[0-9a-f]+$")
 _MAX_REFERENCE_AGE_DAYS = 7
+_PRICE_TABLES = ("sp500_departed_prices", "sp500_prices_daily", "market_prices_daily")
 
 
 class TcaSyncResult(NamedTuple):
@@ -183,7 +182,7 @@ def attach_reference_prices(
 ) -> list[dict[str, Any]]:
     """Add the signal's close price (`ref_price`) to each order; symbols without a recent close get None."""
     closes: dict[str, float] = {}
-    tables = [t for t in ("equity_prices_daily", "market_prices_daily") if not missing_tables((t,), db_path)]
+    tables = [t for t in _PRICE_TABLES if not missing_tables((t,), db_path)]
     con = _connect(db_path)
     try:
         for table in tables:
@@ -344,7 +343,7 @@ def _logged_order_ids(db_path: Path) -> set[str]:
 
 def sync_tca_from_alpaca(
     base_url: str = PAPER_BASE_URL,
-    limit: int = 100,
+    limit: int = 500,
     db_path: Path = DEFAULT_DB_PATH,
 ) -> TcaSyncResult:
     """Log new filled paper orders into DuckDB `paper_fills_tca`, once per order.
@@ -395,23 +394,17 @@ def _check_inputs(last_price: pd.Timestamp, macro_wide: pd.DataFrame, today: pd.
         raise RuntimeError("The VIX data is missing or old, so the risk brakes cannot be evaluated; try again later.")
 
 
-def compute_v4_target_weights(mode: str = "combined", run: V4Run | None = None) -> tuple[str, dict[str, float]]:
-    """The portfolio the V4 backtest holds now, for `--mode combined` (60/40) or `--mode etf`.
+def compute_target_weights(run: V7Run | None = None) -> tuple[str, dict[str, float]]:
+    """The portfolio the V7 backtest holds now.
 
     It replays the backtest up to the last close, so every rule applies to the orders too: monthly signals only,
     rank buffer, no-trade band, VIX brake, circuit breaker and the IEF/SHY choice. `run` is a backtest already computed.
     """
-    macro_wide = load_macro_wide()
-    if mode == "etf":
-        etf = run_backtest(load_prices_wide(), macro_wide, cfg=StrategyConfig())
-        as_of, weights = etf.daily_returns.index[-1], etf.final_weights
-    else:
-        run = run or run_v4()
-        as_of, weights = run.as_of, run.target_weights
-    _check_inputs(as_of, macro_wide)
-    weights = {t: w for t, w in weights.items() if w > 1e-4}
+    run = run or run_v7()
+    _check_inputs(run.as_of, load_macro_wide())
+    weights = {t: w for t, w in run.target_weights.items() if w > 1e-4}
     total = sum(weights.values())
-    return str(as_of.date()), {t: w / total for t, w in weights.items()}
+    return str(run.as_of.date()), {t: w / total for t, w in weights.items()}
 
 
 def _check_no_open_orders(base_url: str) -> None:
@@ -431,13 +424,12 @@ def deviation(targets: dict[str, float], held: dict[str, float]) -> float:
 
 
 def rebalance_paper_account(
-    mode: str = "combined",
     execute: bool = False,
     base_url: str = PAPER_BASE_URL,
-    run: V4Run | None = None,
+    run: V7Run | None = None,
     min_deviation: float = 0.0,
 ) -> dict[str, Any]:
-    """Preview (default) or submit the orders that take the paper account to the V4 portfolio.
+    """Preview (default) or submit the orders that take the paper account to the V7 portfolio.
 
     No order is sent if the account differed from it by less than `min_deviation` at the last close. Today's prices are left
     out of that comparison: a big move at the open is not a change of portfolio.
@@ -445,7 +437,7 @@ def rebalance_paper_account(
     if execute:
         _check_no_open_orders(base_url)
     account = fetch_alpaca_account_and_positions(base_url=base_url)
-    as_of, targets = compute_v4_target_weights(mode=mode, run=run)
+    as_of, targets = compute_target_weights(run)
     gap = deviation(targets, account.last_weights)
     orders: list[dict[str, Any]] = []
     if gap >= min_deviation:
@@ -453,7 +445,6 @@ def rebalance_paper_account(
     orders = attach_reference_prices(orders, as_of)
     return {
         "as_of": as_of,
-        "mode": mode,
         "execute": execute,
         "equity_usd": account.equity,
         "last_equity": account.last_equity,
@@ -465,7 +456,6 @@ def rebalance_paper_account(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Alpaca Paper-Only Rebalance CLI")
-    parser.add_argument("--mode", choices=["combined", "etf"], default="combined")
     parser.add_argument("--dry-run", action="store_true", default=True)
     parser.add_argument("--execute", action="store_true", default=False)
     parser.add_argument("--sync-tca", action="store_true", default=False)
@@ -479,11 +469,11 @@ def main() -> None:
         )
         return
 
-    out = rebalance_paper_account(mode=args.mode, execute=args.execute)
+    out = rebalance_paper_account(execute=args.execute)
     results = out["orders"]
 
     mode_lbl = "EXECUTE (PAPER)" if args.execute else "DRY_RUN"
-    print(f"=== ALPACA PAPER REBALANCE [{mode_lbl}] | mode={args.mode} | as_of={out['as_of']} | equity=${out['equity_usd']:,.2f} ===")
+    print(f"=== ALPACA PAPER REBALANCE [{mode_lbl}] | as_of={out['as_of']} | equity=${out['equity_usd']:,.2f} ===")
     print(f"Held positions: {out['held_positions']} | Planned orders: {len(results)}")
     print("| Side | Symbol | Target % | Current $ | Order Notional $ | Status |")
     print("| :---: | :---: | :---: | :---: | :---: | :---: |")

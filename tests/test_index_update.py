@@ -1,4 +1,4 @@
-"""The index list updates itself, companies that leave keep their history, and V4 never picks stocks in hindsight."""
+"""The index list updates itself, and companies that leave keep their history."""
 
 from __future__ import annotations
 
@@ -12,7 +12,6 @@ import pandas as pd
 import pytest
 
 from quant_engine import alpaca_paper, index_update as iu, sp500_history as history
-from quant_engine.edgar_client import HINDSIGHT_UNIVERSE
 
 
 def _nport(holdings: list[tuple[str, str, str, float]]) -> bytes:
@@ -148,7 +147,6 @@ def test_new_list_is_loaded_without_touching_the_past(sec: dict[str, bytes], tmp
     pd.testing.assert_frame_equal(past.assign(ticker=past["ticker"].replace("FRUIT", "AAPL")), before, check_dtype=False)
     assert companies.set_index("ticker").loc["NEWCO", ["sector", "cik"]].tolist() == ["Energy", 77]
     assert history.load_reference_prices(db)["FRUIT"].notna().any()
-    assert "FRUIT" in history.v4_universe_as_of(history.load_largest_companies(db), NEW)
 
 
 def test_companies_that_leave_keep_their_prices(
@@ -187,29 +185,6 @@ def test_the_sec_is_asked_once_a_day_and_an_error_is_not_fatal(
     assert history.load_members(db)["snapshot_date"].max() == LATER[4]
     wait = iu.read_live(iu.CHECK_TABLE, db)["next_check"].iloc[0] - pd.Timestamp.now(tz="UTC").tz_localize(None)
     assert pd.Timedelta(minutes=55) < wait <= pd.Timedelta(hours=1)
-
-
-# --- V4 universe -----------------------------------------------------------------------------------------------------
-
-
-def test_v4_universe_is_the_largest_companies_of_each_date() -> None:
-    largest = history.load_largest_companies(None)
-    for date in pd.date_range("2011-01-31", "2026-12-31", freq="ME"):
-        universe = history.v4_universe_as_of(largest, date)
-        assert len(universe) == len(set(universe)) == history.V4_UNIVERSE_SIZE
-        assert not {"GOOG", "GOOGL"} <= set(universe)
-    start = set(history.v4_universe_as_of(largest, pd.Timestamp("2011-02-28")))
-    assert {"XOM", "GE", "IBM", "INTC", "C"} - start == {"C"}
-    assert not {"NVDA", "META", "LLY", "COST", "CAT"} & start  # winners of the hand-picked list came later
-    assert len(set(HINDSIGHT_UNIVERSE) - start) >= 8
-
-
-def test_v4_universe_never_looks_ahead() -> None:
-    largest = history.load_largest_companies(None)
-    for date in largest["snapshot_date"].unique()[1:]:
-        day_before = date - pd.Timedelta(days=1)
-        known = largest[largest["snapshot_date"] < date]
-        assert history.v4_universe_as_of(largest, day_before) == history.v4_universe_as_of(known, day_before)
 
 
 def test_todays_constituents_replace_the_last_filing_for_new_signals() -> None:

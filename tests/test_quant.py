@@ -103,7 +103,7 @@ def test_rank_buffer_reduces_turnover() -> None:
 
 def test_sec_edgar_point_in_time_zero_lookahead() -> None:
     """A filing with period_end=2023-12-31 and filed_date=2024-02-15 must be invisible on 2024-01-31."""
-    from quant_engine.phase_b import get_latest_fundamentals_as_of
+    from quant_engine.sp500_history import get_latest_fundamentals_as_of
 
     fund_df = pd.DataFrame(
         [
@@ -163,33 +163,6 @@ def test_circuit_breaker_zero_lookahead_and_triggers_on_crash() -> None:
     res_crash = run_backtest(px, macro_crash, cfg=StrategyConfig(enable_circuit_breaker=True, cb_vix_trigger=35.0))
     assert res_crash.circuit_breaker_triggers >= 1
     assert res_crash.circuit_breaker_triggers > res_calm.circuit_breaker_triggers
-
-
-def test_purged_walk_forward_embargo_zero_overlap() -> None:
-    """Purged walk-forward training must enforce >= 21 trading days embargo before test_date."""
-    from quant_engine.ml_alpha import FACTOR_COLS, train_purged_walk_forward_ranker
-
-    dates = pd.bdate_range("2020-01-02", periods=900)
-    month_ends = pd.Series(dates, index=dates).resample("ME").last().tolist()
-    rows = []
-    rng = np.random.default_rng(1)
-    for dt in month_ends:
-        for t in ("A", "B", "C"):
-            rows.append(
-                {
-                    "date": dt,
-                    "ticker": t,
-                    **{c: float(rng.normal()) for c in FACTOR_COLS},
-                    "fwd_21d_vol_adj_rank": float(rng.uniform(-0.5, 0.5)),
-                }
-            )
-    panel = pd.DataFrame(rows)
-    test_dt = month_ends[-1]
-    model = train_purged_walk_forward_ranker(panel, test_dt, dates, embargo_days=21, min_train_months=12)
-    assert model is not None
-    # Verify embargo cutoff exists with strictly >= 21 trading days gap
-    test_pos = dates.get_indexer([test_dt], method="ffill")[0]
-    assert test_pos - 21 >= 0
 
 
 def test_alpaca_live_url_hard_blocked() -> None:

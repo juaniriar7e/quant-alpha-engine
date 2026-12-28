@@ -1,4 +1,4 @@
-"""Quant Alpha Engine V4 — Institutional Control Tower (Streamlit).
+"""Quant Alpha Engine V7 — Control Tower (Streamlit).
 
 Zero emojis, zero custom CSS hacks, paper-only execution safeguards.
 Launch with:
@@ -46,19 +46,18 @@ from quant_engine.alpaca_paper import (
     sync_tca_from_alpaca,
 )
 from quant_engine.auto_paper import LOG_PATH as AUTO_LOG_PATH, read_log
-from quant_engine.bootstrap import ensure_order_inputs, ensure_sp500_inputs, ensure_v4_inputs
+from quant_engine.bootstrap import ensure_order_inputs, ensure_v7_inputs
 from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
 from quant_engine.index_update import ensure_index_members
 from quant_engine.market_calendar import SESSION, last_completed_session
 from quant_engine.sp500_history import load_members, snapshot_is_old
-from quant_engine.sp500_v6_level1 import macro_brake_status
 from quant_engine.storage import DEFAULT_DB_PATH
 
 OUTPUT_DIR = Path("output")
 LOCAL_ALPACA_ENV = Path.home() / ".config" / "alpaca" / "paper.env"
 
 
-def _render_index_status(report: Path, portfolio: Path) -> None:
+def _render_index_status(report: Path, stocks: Path) -> None:
     """Check once a day whether the index changed, and whether the results shown are still current."""
     with st.spinner("Checking for a newer list of index members..."):
         error = ensure_index_members()
@@ -74,33 +73,19 @@ def _render_index_status(report: Path, portfolio: Path) -> None:
         st.caption(f"Index members as of {today.date()} (quarterly history up to {latest}). The app checks for changes once a day.")
     if report.exists() and f"history up to `{latest}`" not in report.read_text():
         st.info("These results use an older list of index members. Press Refresh V7 to update them.")
-    elif portfolio.exists():
-        left = sorted(set(pd.read_csv(portfolio)["Ticker"]) - set(members.loc[members["snapshot_date"] == today, "ticker"]))
+    elif stocks.exists():
+        left = sorted(set(pd.read_csv(stocks)["Ticker"]) - set(members.loc[members["snapshot_date"] == today, "ticker"]))
         if left:
-            st.info(f"No longer in the index: {', '.join(left)}. Press Refresh V7 to update the portfolio.")
+            st.caption(f"No longer in the index: {', '.join(left)}. The next monthly signal replaces them.")
 
 
-def _render_v7() -> None:
-    st.subheader("S&P 500 V7 — Momentum + Quality on the Real Historical Index")
-    st.caption("Research only: the Alpaca buttons in the sidebar trade V4, not this portfolio.")
-    if st.button("Refresh V7"):
-        with st.spinner("Updating the index list, prices and SEC data, then running V7. The first time takes minutes..."):
-            try:
-                from quant_engine.sp500_v7_pit import main as run_v7
-
-                ensure_sp500_inputs()
-                run_v7()
-                st.success("V7 updated.")
-            except Exception as exc:
-                st.error(f"V7 refresh failed: {exc}")
-
-    report, portfolio, growth = (OUTPUT_DIR / f for f in ("v7_tearsheet.md", "v7_portfolio.csv", "v7_growth.csv"))
-    _render_index_status(report, portfolio)
-    if not (report.exists() and portfolio.exists() and growth.exists()):
+def _render_overview() -> None:
+    report, stocks, growth = (OUTPUT_DIR / f for f in ("v7_tearsheet.md", "v7_stocks.csv", "v7_growth.csv"))
+    _render_index_status(report, stocks)
+    if not (report.exists() and growth.exists()):
         st.info("No V7 results yet. Press Refresh V7.")
         return
-    summary, _, holdings = report.read_text().partition("## Portfolio")
-    st.markdown(summary.partition("\n")[2])
+    _render_report(report)
     st.subheader("Growth of $1")
     curves = pd.read_csv(growth, parse_dates=["month"]).melt("month", var_name="Portfolio", value_name="value")
     chart = alt.Chart(curves).mark_line().encode(
@@ -110,21 +95,30 @@ def _render_v7() -> None:
         tooltip=["Portfolio", alt.Tooltip("month:T", format="%b %Y"), alt.Tooltip("value:Q", format=".2f")],
     )
     st.altair_chart(chart, use_container_width=True)
-    st.subheader(f"Portfolio {holdings.partition(chr(10))[0].strip()}")
-    st.dataframe(pd.read_csv(portfolio), use_container_width=True, hide_index=True)
+    engine_chart = OUTPUT_DIR / "tearsheet_equity_drawdown.png"
+    if engine_chart.exists():
+        st.image(str(engine_chart), caption="ETF Engine (60% of V7) since 2011", use_container_width=True)
 
 
-def _render_v4_portfolio(path: Path) -> None:
-    st.subheader("V4 Portfolio (what the Alpaca buttons aim for)")
+def _render_portfolio(path: Path, stocks: Path) -> None:
+    st.subheader("V7 Portfolio (what the paper orders aim for)")
     if not path.exists():
-        st.info("No V4 portfolio yet. Press Run V4 Backtest.")
+        st.info("No V7 portfolio yet. Press Refresh V7.")
         return
     data = json.loads(path.read_text())
     st.caption(
         f"Held by the backtest after the close of {data['as_of']}. Last monthly signal: {data['last_signal']}. "
         "Between signals the weights only drift with prices, unless the risk circuit breaker acts."
     )
-    st.dataframe(pd.DataFrame(data["weights"]), use_container_width=True, hide_index=True)
+    weights = pd.DataFrame(data["weights"])
+    engine, book = st.columns(2)
+    engine.metric("ETF Engine", f"{weights['ETF_Engine_pct'].sum():.1f}%")
+    book.metric("Stock Book", f"{weights['Stock_Book_pct'].sum():.1f}%")
+    st.dataframe(weights, use_container_width=True, hide_index=True)
+    if stocks.exists():
+        st.subheader("Why These Stocks")
+        st.caption("Scores of the 50 stocks on the day of the last monthly signal.")
+        st.dataframe(pd.read_csv(stocks), use_container_width=True, hide_index=True)
 
 
 def _render_auto_paper(path: Path) -> None:
@@ -145,11 +139,11 @@ def _render_auto_paper(path: Path) -> None:
         st.warning(f"{int(last['failed'])} orders were not placed in the last run. The next one tries again.")
     columns = st.columns(4)
     columns[0].metric("Account Equity", f"${last['equity']:,.2f}")
-    for column, name, growth in zip(columns[1:], ("Account", "V4 Backtest", "SPY"), (account, log["v4_model"], log["spy"]), strict=True):
+    for column, name, growth in zip(columns[1:], ("Account", "V7 Backtest", "SPY"), (account, log["v7_model"], log["spy"]), strict=True):
         known = growth.dropna()
         column.metric(f"{name} Return", f"{known.iloc[-1] - 1:+.2%}" if len(known) else "N/A")
     if len(log) > 1:
-        curves = pd.DataFrame({"date": log["date"], "Account": account, "V4 Backtest": log["v4_model"], "SPY": log["spy"]})
+        curves = pd.DataFrame({"date": log["date"], "Account": account, "V7 Backtest": log["v7_model"], "SPY": log["spy"]})
         chart = alt.Chart(curves.melt("date", var_name="Portfolio", value_name="value").dropna()).mark_line().encode(
             x=alt.X("date:T", title=None),
             y=alt.Y("value:Q", title="Growth of $1", scale=alt.Scale(zero=False)),
@@ -243,43 +237,33 @@ def _query_duckdb_safe(sql: str, db_path: Path = DEFAULT_DB_PATH) -> pd.DataFram
         return pd.DataFrame()
 
 
-def _run_alpaca_rebalance(mode: str, execute: bool) -> dict[str, Any]:
+def _run_alpaca_rebalance(execute: bool) -> dict[str, Any]:
     if not _ensure_alpaca_env():
         raise RuntimeError("Alpaca Paper credentials not configured (set env vars, st.secrets, or ~/.config/alpaca/paper.env).")
-    ensure_order_inputs(mode)
-    return rebalance_paper_account(mode=mode, execute=execute)
+    ensure_order_inputs()
+    return rebalance_paper_account(execute=execute)
 
 
 def render_dashboard() -> None:
-    st.set_page_config(page_title="Quant Alpha Engine V4 — Control Tower", layout="wide")
-    st.title("Quant Alpha Engine V4 — Control Tower")
+    st.set_page_config(page_title="Quant Alpha Engine V7 — Control Tower", layout="wide")
+    st.title("Quant Alpha Engine V7 — Control Tower")
     st.caption("Zero-lookahead, strictly unlevered, paper-only control tower.")
 
     # Sidebar: Operations
     with st.sidebar:
         st.header("Operations")
-        mode = st.selectbox("Strategy mode", options=["combined", "etf"], index=0)
-
-        if st.button("Refresh Market & Macro Data", use_container_width=True):
-            with st.spinner("Refreshing market, FRED macro and V4 stock data..."):
+        if st.button("Refresh V7", use_container_width=True):
+            with st.spinner("Updating prices, macro and SEC data, then running V7. The first time takes several minutes..."):
                 try:
-                    ensure_v4_inputs(refresh=True)
-                    st.success("Market, macro and V4 stock data refreshed.")
-                except Exception as exc:
-                    st.error(f"Refresh failed: {exc}")
+                    from quant_engine.pipeline import main as run_etf_engine_report
+                    from quant_engine.v7 import main as run_v7_report
 
-        if st.button("Run V4 Backtest", use_container_width=True):
-            with st.spinner("Running V4 pipeline and ML comparison..."):
-                try:
-                    from quant_engine.ml_alpha import main as run_v4_ml_comparison
-                    from quant_engine.pipeline import main as run_full_pipeline
-
-                    ensure_v4_inputs()
-                    run_full_pipeline()
-                    run_v4_ml_comparison()
-                    st.success("V4 backtest and tearsheet updated.")
+                    ensure_v7_inputs()
+                    run_etf_engine_report()
+                    run_v7_report()
+                    st.success("V7 updated.")
                 except Exception as exc:
-                    st.error(f"Backtest failed: {exc}")
+                    st.error(f"V7 refresh failed: {exc}")
 
         st.divider()
         st.subheader("Alpaca Paper Execution")
@@ -287,7 +271,7 @@ def render_dashboard() -> None:
         if unlocked and st.button("Preview Paper Rebalance (Dry-Run)", use_container_width=True):
             with st.spinner("Computing dry-run rebalance against Alpaca Paper..."):
                 try:
-                    st.session_state["last_rebalance"] = _run_alpaca_rebalance(mode=mode, execute=False)
+                    st.session_state["last_rebalance"] = _run_alpaca_rebalance(execute=False)
                     st.success("Dry-run preview ready.")
                 except Exception as exc:
                     st.error(f"Preview failed: {exc}")
@@ -298,7 +282,7 @@ def render_dashboard() -> None:
         if unlocked and st.button("Execute Paper Rebalance", disabled=not confirm_exec, use_container_width=True):
             with st.spinner("Submitting paper orders to paper-api.alpaca.markets..."):
                 try:
-                    st.session_state["last_rebalance"] = _run_alpaca_rebalance(mode=mode, execute=True)
+                    st.session_state["last_rebalance"] = _run_alpaca_rebalance(execute=True)
                     failed = [o for o in st.session_state["last_rebalance"]["orders"] if o["status"] != "SUBMITTED"]
                     if failed:
                         st.warning(f"{len(failed)} orders were not placed. The reasons are in the table.")
@@ -326,7 +310,7 @@ def render_dashboard() -> None:
     if "last_rebalance" in st.session_state:
         rb = st.session_state["last_rebalance"]
         action_lbl = "SUBMITTED (PAPER)" if rb["execute"] else "DRY_RUN PREVIEW"
-        with st.expander(f"Latest Alpaca Rebalance [{action_lbl}] — {rb['mode']} | as_of={rb['as_of']}", expanded=True):
+        with st.expander(f"Latest Alpaca Rebalance [{action_lbl}] — as_of={rb['as_of']}", expanded=True):
             c1, c2, c3 = st.columns(3)
             c1.metric("Account Equity", f"${rb['equity_usd']:,.2f}")
             c2.metric("Held Positions", str(rb["held_positions"]))
@@ -334,39 +318,18 @@ def render_dashboard() -> None:
             if rb["orders"]:
                 st.dataframe(pd.DataFrame(rb["orders"]), use_container_width=True)
 
-    tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
-        [
-            "Overview & Backtest V4",
-            "Order Sheet & Signals",
-            "Paper Ledger & TCA",
-            "Stress Tests",
-            "Documentation & Guide",
-            "S&P 500 V6 Stock Picker",
-            "S&P 500 V7 (Unbiased)",
-        ]
+    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+        ["Overview", "Portfolio & Signals", "Paper Ledger & TCA", "Stress Tests", "Documentation & Guide"]
     )
 
     with tab1:
-        tearsheet_path = OUTPUT_DIR / "v4_final_tearsheet.md"
-        if tearsheet_path.exists():
-            _render_report(tearsheet_path)
-        else:
-            st.info("Run `uv run python -m quant_engine.ml_alpha` to generate `output/v4_final_tearsheet.md`.")
-
-        col_a, col_b = st.columns(2)
-        eq_img = OUTPUT_DIR / "v4_final_equity_curve.png"
-        dd_img = OUTPUT_DIR / "tearsheet_equity_drawdown.png"
-        with col_a:
-            if eq_img.exists():
-                st.image(str(eq_img), caption="V4 Final Equity Curves", use_container_width=True)
-        with col_b:
-            if dd_img.exists():
-                st.image(str(dd_img), caption="ETF Engine Equity & Drawdown", use_container_width=True)
+        _render_overview()
 
     with tab2:
-        _render_v4_portfolio(OUTPUT_DIR / "v4_portfolio.json")
+        _render_portfolio(OUTPUT_DIR / "v7_portfolio.json", OUTPUT_DIR / "v7_stocks.csv")
         st.divider()
-        st.subheader("ETF Engine Order Sheet")
+        st.subheader("ETF Engine Signal")
+        st.caption("Weights inside the engine, which is 60% of V7, on an example of $10,000.")
         sheet_json = OUTPUT_DIR / "monthly_order_sheet.json"
         if sheet_json.exists():
             data = json.loads(sheet_json.read_text())
@@ -386,12 +349,8 @@ def render_dashboard() -> None:
                 st.subheader("Order Breakdown")
                 st.dataframe(df_orders, use_container_width=True)
         else:
-            st.info("Run `uv run python -m quant_engine.pipeline` to generate `output/monthly_order_sheet.json`.")
+            st.info("No ETF signal yet. Press Refresh V7.")
 
-        pb_os = OUTPUT_DIR / "phase_b_order_sheet.md"
-        if pb_os.exists():
-            with st.expander("Phase B research sheet (ETF + Quality/Momentum stocks), not what Execute sends"):
-                st.markdown(pb_os.read_text())
 
     with tab3:
         _render_auto_paper(AUTO_LOG_PATH)
@@ -427,10 +386,19 @@ def render_dashboard() -> None:
             """
 ## Guide: How to Interpret Charts & Operate the Engine
 
+### V7 in Four Lines
+
+* **60% ETF engine:** half in a fixed core (`SPY`, `QQQ`, `GLD`), half in the ETFs that have been rising with less risk. It moves to `IEF`/`SHY` when the market breaks.
+* **40% stock book:** 50 S&P 500 stocks with equal weights, chosen every month for momentum and quality, at most 10 per sector.
+* **Orders:** the paper account follows the portfolio of the backtest. It changes with the signal of each month end, or when the circuit breaker acts.
+* **What to expect:** in the backtest it does not beat `SPY` or a plain 60/40 on Sharpe. It is a paper test, not a reason to move real money.
+
+---
+
 ### 1. How to Read Each Chart
 
 * **Equity Curve (Log Scale — Top Panel):**
-  * Shows the growth of `$1` invested from 2011 to today, net of `10 bps/side` transaction costs.
+  * Shows the growth of `$1` invested in the ETF engine from 2011 to today, net of `10 bps/side` transaction costs.
   * **Why log scale:** A `+10%` gain has the exact same visual height in 2012 as in 2026, allowing you to verify whether the edge persists in modern markets (`2023–2026`) rather than relying on one lucky decade.
   * **Decision rule:** Look for steady upward compounding with smaller shocks than `SPY`.
 
@@ -462,13 +430,12 @@ def render_dashboard() -> None:
 
 On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWORD` to the app secrets and type it in the sidebar.
 
-1. **Refresh Market & Macro Data (Sidebar):** Pulls latest split/dividend-adjusted ETF prices and official FRED macro series (`VIX`, `10Y-2Y` spread, `DFF`), plus SEC fundamentals and prices for the V4 stocks, into DuckDB.
-2. **Run V4 Backtest (Sidebar):** Recomputes the full zero-lookahead V4 tearsheet, 4-factor stock model, and updated monthly order sheet.
-3. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed). The target is the portfolio the V4 backtest holds now, so it only changes with the month-end signal or the circuit breaker. If the prices are not from the last session, they are downloaded first.
-4. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code). It refuses while earlier orders are still open, so nothing is bought twice.
-5. **Sync Alpaca TCA Fills:** After market orders fill, click `Sync Alpaca TCA Fills` to record actual fill prices and realized slippage in the **Paper Ledger & TCA** tab.
+1. **Refresh V7 (Sidebar):** Downloads ETF and stock prices, the FRED macro series (`VIX`, `10Y-2Y` spread, `DFF`), today's index members and new SEC filings, then recomputes every V7 report. The first time covers about 500 companies and takes several minutes.
+2. **Preview Paper Rebalance (Dry-Run):** Connects read-only to `paper-api.alpaca.markets`, reads your live Paper equity and current positions, and previews exact `BUY`/`SELL` orders (zero shorts allowed). The target is the portfolio the V7 backtest holds now, so it only changes with the month-end signal or the circuit breaker. If the prices are not from the last session, they are downloaded first.
+3. **Execute Paper Rebalance:** Check `Confirm Paper-Only Execution` and click `Execute Paper Rebalance` to submit orders strictly to Alpaca Paper (live trading URLs are hard-blocked in code). It refuses while earlier orders are still open, so nothing is bought twice.
+4. **Sync Alpaca TCA Fills:** After market orders fill, click `Sync Alpaca TCA Fills` to record actual fill prices and realized slippage in the **Paper Ledger & TCA** tab.
 
-**Without pressing anything:** once the Alpaca paper keys are saved as repository secrets in GitHub, the `Paper trading` workflow does steps 3 and 4 by itself on every market day and records the account next to the backtest and SPY in the **Paper Ledger & TCA** tab. It only sends orders when at least 2% of the account differs from the V4 portfolio.
+**Without pressing anything:** once the Alpaca paper keys are saved as repository secrets in GitHub, the `Paper trading` workflow does steps 2 and 3 by itself on every market day and records the account next to the backtest and SPY in the **Paper Ledger & TCA** tab. It only sends orders when at least 2% of the account differs from the V7 portfolio.
 
 ---
 
@@ -479,143 +446,6 @@ On a deployed app the Alpaca actions stay hidden until you add `DASHBOARD_PASSWO
 * **Evaluation horizon:** Even strong systematic strategies experience negative months (~35% of the time). Evaluate live Paper Trading over **3–6+ months** before making any parameter changes or real-capital decisions.
             """
         )
-
-
-    with tab6:
-        st.subheader("S&P 500 V6 Stock Picker — Level 1 Complete")
-        if st.button("Refresh V6 Signals & Live Overlay", use_container_width=False):
-            with st.spinner(
-                "Refreshing V6 scoring, FRED HY spread, Form 4 & EPS Surprise overlay. "
-                "The first run downloads ~500 companies and takes several minutes..."
-            ):
-                try:
-                    from quant_engine.sp500_v6_level1 import main as run_v6_level1
-
-                    ensure_sp500_inputs()
-                    run_v6_level1()
-                    st.success("V6 signals, live conviction overlay, and CSV/tearsheet updated.")
-                except Exception as exc:
-                    st.error(f"V6 refresh failed: {exc}")
-
-        # Macro Regime Strip (point-in-time from DuckDB, graceful fallback)
-        vix_df = _query_duckdb_safe(
-            "SELECT value FROM macro_fred_daily WHERE series_id = 'VIXCLS' ORDER BY obs_date DESC LIMIT 1"
-        )
-        hy_df = _query_duckdb_safe(
-            "SELECT value FROM macro_fred_daily WHERE series_id = 'BAMLH0A0HYM2' ORDER BY obs_date DESC LIMIT 1"
-        )
-        breadth_df = _query_duckdb_safe(
-            """
-            WITH recent AS (
-                SELECT ticker, trade_date, adj_close,
-                       AVG(adj_close) OVER (PARTITION BY ticker ORDER BY trade_date ROWS BETWEEN 199 PRECEDING AND CURRENT ROW) AS sma200,
-                       ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY trade_date DESC) AS rn
-                FROM sp500_prices_daily
-            )
-            SELECT AVG(CASE WHEN adj_close > sma200 THEN 1.0 ELSE 0.0 END) AS breadth
-            FROM recent WHERE rn = 1
-            """
-        )
-        vix_val = float(vix_df.iloc[0]["value"]) if not vix_df.empty else None
-        hy_val = float(hy_df.iloc[0]["value"]) if not hy_df.empty else None
-        breadth_val = (
-            float(breadth_df.iloc[0]["breadth"])
-            if not breadth_df.empty and pd.notna(breadth_df.iloc[0]["breadth"])
-            else None
-        )
-
-        brake = macro_brake_status(vix_val, hy_val, breadth_val)
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("VIX (FRED)", f"{vix_val:.2f}" if vix_val is not None else "N/A")
-        m2.metric("HY Credit Spread", f"{hy_val:.2f}%" if hy_val is not None else "N/A")
-        m3.metric("S&P 500 Breadth (>200d)", f"{breadth_val*100:.1f}%" if breadth_val is not None else "N/A")
-        m4.metric("Macro Brake", brake)
-        if brake == "NO DATA":
-            st.warning("Macro inputs are missing, so the brake cannot be evaluated. Run Refresh V6 to load them.")
-
-        # Load Top 15 CSV (works both locally and on Streamlit Cloud without DuckDB)
-        v6_csv = OUTPUT_DIR / "v6_level1_top15.csv"
-        if v6_csv.exists():
-            df_v6 = pd.read_csv(v6_csv)
-            fc1, fc2, fc3 = st.columns(3)
-            sectors = sorted(df_v6["Sector"].dropna().unique().tolist())
-            sel_sectors = fc1.multiselect("Filter by Sector", options=sectors, default=sectors)
-            no_eps_filter = -100.0
-            min_eps = fc2.number_input("Min EPS Surprise (%)", value=no_eps_filter, step=1.0)
-            min_f4 = fc3.number_input("Min Form 4 Filings (90d)", value=0, step=1)
-
-            filtered = df_v6[df_v6["Sector"].isin(sel_sectors)].copy()
-            if "EPS_Surprise_pct" in filtered.columns and min_eps > no_eps_filter:
-                filtered = filtered[filtered["EPS_Surprise_pct"] >= min_eps]
-            if "Form4_90d" in filtered.columns:
-                filtered = filtered[filtered["Form4_90d"].fillna(0) >= min_f4]
-
-            st.subheader("Top Ranked Opportunities (V6 Level 1)")
-            v6_report = OUTPUT_DIR / "v6_level1_tearsheet.md"
-            if not v6_report.exists() or FUNDAMENTALS_BASIS_LINE not in v6_report.read_text():
-                st.warning(
-                    "Outdated ranking: Delta ROA and Accruals mix quarterly and annual figures. "
-                    "Run Refresh V6 to recompute it."
-                )
-            st.dataframe(filtered, use_container_width=True)
-
-            # Single-Stock Decision Drilldown
-            st.subheader("Single-Stock Decision Drilldown")
-            tickers_avail = df_v6["Ticker"].tolist()
-            pick = st.selectbox("Select Ticker", options=tickers_avail, index=0)
-            row_pick = df_v6[df_v6["Ticker"] == pick].iloc[0]
-
-            d1, d2 = st.columns(2)
-            with d1:
-                px_hist = _query_duckdb_safe(
-                    f"""
-                    SELECT trade_date, adj_close,
-                           AVG(adj_close) OVER (ORDER BY trade_date ROWS BETWEEN 199 PRECEDING AND CURRENT ROW) AS sma_200
-                    FROM sp500_prices_daily
-                    WHERE ticker = '{pick}'
-                    ORDER BY trade_date
-                    """
-                )
-                if not px_hist.empty:
-                    px_hist["trade_date"] = pd.to_datetime(px_hist["trade_date"])
-                    px_tail = px_hist.tail(378).set_index("trade_date")[["adj_close", "sma_200"]]
-                    st.caption(f"{pick} — Price vs 200-Day SMA (Last 18 Months)")
-                    st.line_chart(px_tail)
-                else:
-                    st.info("Price history unavailable (DuckDB not present in this environment).")
-
-            with d2:
-                st.caption(f"{pick} — Factor Profile & Conviction")
-                factor_series = pd.Series(
-                    {
-                        "12m Momentum %": float(row_pick.get("Mom_12m_pct", 0.0) or 0.0),
-                        "Accruals %": float(row_pick.get("Accruals_pct", 0.0) or 0.0),
-                        "Delta ROA %": float(row_pick.get("Delta_ROA_pct", 0.0) or 0.0) if pd.notna(row_pick.get("Delta_ROA_pct")) else 0.0,
-                        "63d Vol %": float(row_pick.get("Vol_63d_pct", 0.0) or 0.0),
-                    }
-                )
-                st.bar_chart(factor_series)
-                k1, k2, k3 = st.columns(3)
-                k1.metric("V6 Score", f"{row_pick['V6_Score']:.3f}")
-                f4_v = row_pick.get("Form4_90d")
-                k2.metric("Form 4 (90d)", str(int(f4_v)) if pd.notna(f4_v) else "N/A")
-                eps_v = row_pick.get("EPS_Surprise_pct")
-                k3.metric("EPS Surp %", f"{eps_v:+.2f}%" if pd.notna(eps_v) else "N/A")
-
-            # Sector Allocation
-            st.subheader("Sector Allocation (Max 3 Stocks per Sector Cap)")
-            sec_weights = df_v6.groupby("Sector")["Target_Weight_pct"].sum().sort_values(ascending=False)
-            st.bar_chart(sec_weights)
-        else:
-            st.info("Run `uv run python -m quant_engine.sp500_v6_level1` to generate `output/v6_level1_top15.csv`.")
-
-        v6_ts = OUTPUT_DIR / "v6_level1_tearsheet.md"
-        if v6_ts.exists():
-            with st.expander("V6 vs V5 vs SPY Backtest Summary"):
-                _render_report(v6_ts)
-
-    with tab7:
-        _render_v7()
 
 
 if __name__ == "__main__":

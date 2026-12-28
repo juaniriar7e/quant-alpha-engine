@@ -1,4 +1,4 @@
-# Trades the V4 portfolio on the Alpaca PAPER account by itself, and records how it does.
+# Trades the V7 portfolio on the Alpaca PAPER account by itself, and records how it does.
 # It needs two repository secrets: APCA_API_KEY_ID and APCA_API_SECRET_KEY (paper keys). Without them it does nothing.
 # To stop it: Actions > Paper trading > ... > Disable workflow.
 name: Paper trading
@@ -25,7 +25,7 @@ jobs:
   trade:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30 # prices and SEC filings of about 500 companies take most of it
     env:
       EXECUTE: ${{ github.event_name == 'schedule' || inputs.execute }}
       ISSUE_TITLE: Automatic paper trading failed
@@ -70,7 +70,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A output/paper_account.csv output/v4_portfolio.json || true
+          for file in output/paper_v7.csv output/v7_portfolio.json output/v7_signals.csv; do
+            if [ -e "$file" ]; then git add "$file"; fi
+          done
           if git diff --cached --quiet; then exit 0; fi
           git commit --quiet -m "Paper account: $(date -u +%F)"
           git checkout --quiet -- . # reports rewritten by the run are not part of the record

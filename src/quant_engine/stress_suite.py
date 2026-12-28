@@ -1,30 +1,23 @@
-"""Institutional 4-Part Stress & Robustness Suite on 2011–2026 DuckDB data.
+"""Stress & robustness tests of V7.
 
-1. Timing Luck Test (Phase A ETF V3): rebalance on trading-day offset [0, 5, 10, 15] of each month.
-2. Transaction Cost Stress Test (Phase A ETF V3): [0, 10, 25, 50] bps per side.
-3. Survivorship Bias Stress Test (Phase B Stocks): 20 stocks chosen in hindsight vs. the 20 largest on each date.
-4. Block-Bootstrap Monte Carlo (1,000 5-year paths, 21-day blocks): AlphaEngine V3 vs SPY_BuyHold.
+1. Timing luck (ETF engine, since 2011): rebalance on trading-day offset [0, 5, 10, 15] of each month.
+2. Transaction costs (ETF engine, since 2011): [0, 10, 25, 50] bps per side.
+3. Block-bootstrap Monte Carlo (1,000 5-year paths, 21-day blocks) of the whole strategy: V7, SPY and a plain 60/40.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from quant_engine.backtest import _month_end_trading_dates, compute_performance_metrics, run_backtest
-from quant_engine.edgar_client import (
-    FUNDAMENTALS_BASIS_LINE,
-    HINDSIGHT_UNIVERSE,
-    load_equity_prices_wide,
-)
-from quant_engine.phase_b import compute_phase_b_weights_as_of
+from quant_engine.backtest import compute_performance_metrics, run_backtest
+from quant_engine.edgar_client import FUNDAMENTALS_BASIS_LINE
 from quant_engine.schemas import FULL_UNIVERSE, SAFE_ASSET, StrategyConfig
 from quant_engine.signals import compute_target_weights_as_of
-from quant_engine.sp500_history import load_largest_companies, load_v4_fundamentals, v4_universe_as_of
 from quant_engine.storage import load_macro_wide, load_prices_wide
+from quant_engine.v7 import run_v7
 
 OUTPUT_DIR = Path("output")
 
@@ -39,7 +32,7 @@ def _offset_rebalance_dates(index: pd.DatetimeIndex, day_offset: int) -> set[pd.
     return dates
 
 
-def _run_v3_with_day_offset(
+def _run_etf_engine_with_day_offset(
     prices_wide: pd.DataFrame,
     macro_wide: pd.DataFrame | None,
     day_offset: int,
@@ -95,57 +88,6 @@ def _run_v3_with_day_offset(
     return compute_performance_metrics(ret_s, rf_returns=rf_s)
 
 
-def _run_phase_b_for_universe(
-    universe_on: Callable[[pd.Timestamp], list[str]],
-    eq_px: pd.DataFrame,
-    etf_px: pd.DataFrame,
-    fund_df: pd.DataFrame,
-    macro_wide: pd.DataFrame | None,
-    eval_dates: pd.DatetimeIndex,
-    alpha_rets: pd.Series,
-    shy_rets: pd.Series,
-) -> tuple[dict[str, float], dict[str, float]]:
-    """Run Phase B backtest with the stocks that `universe_on` allows on each rebalance date."""
-    all_tickers = [*eq_px.columns, "IEF", SAFE_ASSET]
-    combined_px = pd.concat([eq_px, etf_px[["IEF", SAFE_ASSET]]], axis=1).reindex(etf_px.index).ffill()
-    daily_rets = combined_px[all_tickers].pct_change().fillna(0.0)
-    month_ends = _month_end_trading_dates(etf_px.index)
-    tx_rate = 10.0 / 10_000.0
-
-    w_dict, _, selected, _ = compute_phase_b_weights_as_of(
-        eq_px, etf_px, fund_df, macro_wide, eval_dates[0], universe_on(eval_dates[0])
-    )
-    current_w = np.array([w_dict.get(t, 0.0) for t in all_tickers], dtype=float)
-    pending_w: np.ndarray | None = None
-    prev_sel = set(selected)
-    pb_rets: list[float] = []
-
-    for dt in eval_dates:
-        r_vec = daily_rets.loc[dt].to_numpy(dtype=float)
-        tx_cost = 0.0
-        if pending_w is not None:
-            tx_cost = float(np.abs(pending_w - current_w).sum()) * tx_rate
-            current_w = pending_w.copy()
-            pending_w = None
-        pb_rets.append(float(np.dot(current_w, r_vec)) - tx_cost)
-        grown = current_w * (1.0 + r_vec)
-        if grown.sum() > 0:
-            current_w = grown / grown.sum()
-        if dt in month_ends:
-            w_dict, _, selected, _ = compute_phase_b_weights_as_of(
-                eq_px, etf_px, fund_df, macro_wide, dt, universe_on(dt), prev_holdings=prev_sel
-            )
-            pending_w = np.array([w_dict.get(t, 0.0) for t in all_tickers], dtype=float)
-            prev_sel = set(selected)
-
-    pb_s = pd.Series(pb_rets, index=eval_dates)
-    comb_s = 0.60 * alpha_rets + 0.40 * pb_s
-    return (
-        compute_performance_metrics(pb_s, rf_returns=shy_rets),
-        compute_performance_metrics(comb_s, rf_returns=shy_rets),
-    )
-
-
 def _block_bootstrap_mc(
     returns: pd.Series,
     n_paths: int = 1000,
@@ -195,16 +137,14 @@ def _block_bootstrap_mc(
 def main() -> None:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     etf_px = load_prices_wide()
-    eq_px = load_equity_prices_wide()
-    fund_df = load_v4_fundamentals()
     macro_wide = load_macro_wide()
 
     lines: list[str] = [
-        "# Institutional 4-Part Stress & Robustness Report",
+        "# V7 — Stress & Robustness Report",
         "",
         FUNDAMENTALS_BASIS_LINE,
         "",
-        "## Test 1 — Timing Luck Test (Phase A ETF V3)",
+        "## Test 1 — Timing Luck (ETF engine, 60% of V7, since 2011)",
         "",
         "| Day Offset | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
         "| :---: | :---: | :---: | :---: | :---: | :---: |",
@@ -213,7 +153,7 @@ def main() -> None:
     # Test 1: Timing luck
     t1_rows: list[dict[str, float]] = []
     for offset in (0, 5, 10, 15):
-        m = _run_v3_with_day_offset(etf_px, macro_wide, day_offset=offset)
+        m = _run_etf_engine_with_day_offset(etf_px, macro_wide, day_offset=offset)
         t1_rows.append(m)
         lines.append(
             f"| {offset} | {m['cagr']*100:.2f}% | {m['ann_vol']*100:.2f}% | "
@@ -227,17 +167,14 @@ def main() -> None:
     # Test 2: Transaction Cost Stress Test
     lines.extend(
         [
-            "## Test 2 — Transaction Cost Stress Test (Phase A ETF V3)",
+            "## Test 2 — Transaction Costs (ETF engine, 60% of V7, since 2011)",
             "",
             "| Tx Cost (bps/side) | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown | Total Tx Drag |",
             "| :---: | :---: | :---: | :---: | :---: | :---: | :---: |",
         ]
     )
-    res_base = None
     for bps in (0, 10, 25, 50):
         res = run_backtest(etf_px, macro_wide, cfg=StrategyConfig(tx_cost_bps=float(bps)))
-        if bps == 10:
-            res_base = res
         m = res.metrics["AlphaEngine"]
         lines.append(
             f"| {bps} | {m['cagr']*100:.2f}% | {m['ann_vol']*100:.2f}% | "
@@ -245,56 +182,24 @@ def main() -> None:
         )
     lines.append("")
 
-    # Test 3: Survivorship Bias Stress Test
-    assert res_base is not None
-    eval_dates = res_base.daily_returns.index
-    alpha_rets = res_base.daily_returns["AlphaEngine"]
-    shy_rets = res_base.daily_returns["SHY_Cash"]
-
-    largest = load_largest_companies()
-    hind_m, comb_hind_m = _run_phase_b_for_universe(
-        lambda dt: list(HINDSIGHT_UNIVERSE), eq_px, etf_px, fund_df, macro_wide, eval_dates, alpha_rets, shy_rets
-    )
-    pit_m, comb_pit_m = _run_phase_b_for_universe(
-        lambda dt: v4_universe_as_of(largest, dt), eq_px, etf_px, fund_df, macro_wide, eval_dates, alpha_rets, shy_rets
-    )
+    # Test 3: Block-Bootstrap Monte Carlo
+    returns = run_v7().returns
     lines.extend(
         [
-            "## Test 3 — Survivorship Bias Stress Test (Phase B Stocks)",
-            "",
-            "Same rules, two universes: 20 large caps picked today, and the 20 largest S&P 500 companies on each date.",
-            "",
-            "| Portfolio | CAGR | Ann. Vol | Sharpe | Calmar | Max Drawdown |",
-            "| :--- | :---: | :---: | :---: | :---: | :---: |",
-            f"| **Phase B (picked today)** | {hind_m['cagr']*100:.2f}% | {hind_m['ann_vol']*100:.2f}% | {hind_m['sharpe']:.2f} | {hind_m['calmar']:.2f} | {hind_m['max_drawdown']*100:.2f}% |",
-            f"| **Phase B (largest on each date)** | {pit_m['cagr']*100:.2f}% | {pit_m['ann_vol']*100:.2f}% | {pit_m['sharpe']:.2f} | {pit_m['calmar']:.2f} | {pit_m['max_drawdown']*100:.2f}% |",
-            f"| **Combined 60/40 (picked today)** | {comb_hind_m['cagr']*100:.2f}% | {comb_hind_m['ann_vol']*100:.2f}% | {comb_hind_m['sharpe']:.2f} | {comb_hind_m['calmar']:.2f} | {comb_hind_m['max_drawdown']*100:.2f}% |",
-            f"| **Combined 60/40 (largest on each date)** | {comb_pit_m['cagr']*100:.2f}% | {comb_pit_m['ann_vol']*100:.2f}% | {comb_pit_m['sharpe']:.2f} | {comb_pit_m['calmar']:.2f} | {comb_pit_m['max_drawdown']*100:.2f}% |",
-            "",
-            f"- **Survivorship bias in Phase B (CAGR):** `{(hind_m['cagr'] - pit_m['cagr'])*100:+.2f}%`",
-            f"- **Survivorship bias in Combined 60/40 (CAGR):** `{(comb_hind_m['cagr'] - comb_pit_m['cagr'])*100:+.2f}%`",
-            "",
-        ]
-    )
-
-    # Test 4: Block-Bootstrap Monte Carlo
-    mc_alpha = _block_bootstrap_mc(res_base.daily_returns["AlphaEngine"])
-    mc_spy = _block_bootstrap_mc(res_base.daily_returns["SPY_BuyHold"])
-    lines.extend(
-        [
-            "## Test 4 — Block-Bootstrap Monte Carlo (1,000 Paths × 5 Years, 21-Day Blocks)",
+            f"## Test 3 — Block-Bootstrap Monte Carlo (1,000 Paths × 5 Years, 21-Day Blocks, data since {returns.index[0].year})",
             "",
             "| Strategy | CAGR (5th / 50th / 95th) | Sharpe (5th / 50th / 95th) | MaxDD (95th Worst / 50th / 5th Best) |",
             "| :--- | :---: | :---: | :---: |",
-            f"| **AlphaEngine V3** | {mc_alpha['cagr']['p05']*100:.2f}% / {mc_alpha['cagr']['p50']*100:.2f}% / {mc_alpha['cagr']['p95']*100:.2f}% | "
-            f"{mc_alpha['sharpe']['p05']:.2f} / {mc_alpha['sharpe']['p50']:.2f} / {mc_alpha['sharpe']['p95']:.2f} | "
-            f"{mc_alpha['max_dd']['worst_p95']*100:.2f}% / {mc_alpha['max_dd']['p50']*100:.2f}% / {mc_alpha['max_dd']['best_p05']*100:.2f}% |",
-            f"| **SPY_BuyHold** | {mc_spy['cagr']['p05']*100:.2f}% / {mc_spy['cagr']['p50']*100:.2f}% / {mc_spy['cagr']['p95']*100:.2f}% | "
-            f"{mc_spy['sharpe']['p05']:.2f} / {mc_spy['sharpe']['p50']:.2f} / {mc_spy['sharpe']['p95']:.2f} | "
-            f"{mc_spy['max_dd']['worst_p95']*100:.2f}% / {mc_spy['max_dd']['p50']*100:.2f}% / {mc_spy['max_dd']['best_p05']*100:.2f}% |",
-            "",
         ]
     )
+    for name in ("V7", "SPY_BuyHold", "Balanced_60_40"):
+        mc = _block_bootstrap_mc(returns[name])
+        lines.append(
+            f"| **{name}** | {' / '.join(f'{x*100:.2f}%' for x in mc['cagr'].values())} | "
+            f"{' / '.join(f'{x:.2f}' for x in mc['sharpe'].values())} | "
+            f"{' / '.join(f'{x*100:.2f}%' for x in mc['max_dd'].values())} |"
+        )
+    lines.append("")
 
     report = "\n".join(lines)
     (OUTPUT_DIR / "stress_test_report.md").write_text(report)
